@@ -1,116 +1,234 @@
-# ArduPilotLog 开源说明
-概要
+# ArduPilotLog
+
+> **Language / Documentation**
+> - **[中文文档 (README_CN.md)](README_CN.md)**
+> - **[项目初始功能 / Initial Features (Original README)](doc/README_Initial.md)**
+> - **[Settings & Detailed Reference (CN)](README_设置与功能说明.md)**
+
+**ArduPilotLog** is a lightweight, fast desktop log plotting and data-export tool for **ArduPilot** DataFlash binary logs (`*.bin` / `*.BIN`) and exported CSV folders (`*.csv`), built with **Qt 6 (Widgets + QML)**, **QCustomPlot**, and **SQLite**.
+
+It is designed to open flight logs quickly, plot curves without UI freezes, trim time windows, split multi-instance sensor messages, save/replay reusable plotting scripts (`.conf` / Python), and convert binary logs cleanly into **SQLite (`.db`)** or **CSV** for MATLAB, Python, Excel, or SQLite tools.
+
 ---
-ArduPilotLog 是 ardupilot 日志数据绘图软件。为快速展示 Log 日志数据，以便通过分析数据排查程序 bug 或累积经验而设计。
 
-> 设置文件（settings.json / settings_filter.json）与界面功能的详细说明见 **[README_设置与功能说明.md](README_设置与功能说明.md)**。
+## Key Capabilities & Data Flow
 
-打开"_\*.bin_"类型日志
+```text
+*.bin / *.csv
+   │
+   ▼  (Background worker thread: APLReadWorker)
+APLDataCache (In-memory binary row cache, optional Split Table / Filter / Trim)
+   ├──► Click-to-Plot (Left message tree -> QCustomPlot)
+   ├──► Data Analyze Panel (10-channel Scale / Offset / Style / Color fine-tuning)
+   ├──► .conf Script Plotting (Reusable recipes + horizontal reference lines)
+   ├──► Export *.db (SQLite database: maintable + per-message sub-tables)
+   ├──► Export *.csv (<log>_csv/*.csv + metadata.json)
+   └──► Generate & Run Python Scripts (PyTool/ + utilities/LogDBParser & LogCSVParser)
+```
+
 ---
-打开方法如下图所示：
-<br/>![ArduPilotLog_1_OpenLog.png](https://github.com/SuWeipeng/img/raw/master/1_ArduPilotLog/ArduPilotLog_1_OpenLog.png)</br>
-<br/>![ArduPilotLog_2_OpenLog.png](https://github.com/SuWeipeng/img/raw/master/1_ArduPilotLog/ArduPilotLog_2_OpenLog.png)</br>
 
-三种绘图方法
+## Quick Start & How to Use
+
+### 1. Opening a Log (`File → Open ArduPilotLog`)
+
+- On startup, ArduPilotLog opens a file dialog targeting `opendir` from `settings.json` (falls back to Desktop if missing). Cancelling the dialog keeps any currently loaded log intact.
+- **Binary Mode (`*.bin` / `*.BIN`)**: Decodes in a background thread with a progress bar. The X-axis automatically adapts to `TimeUS` (microseconds) or `TimeMS` (milliseconds) and switches display format between `Time (Min:S.MS)` (< 1 hour) and `Time (H:Min:S.MS)` (≥ 1 hour).
+- **CSV Mode (`*.csv` / `*.CSV`)**: Selecting any `.csv` file loads all `*.csv` files in that directory as message tables. Export/Trim/Split menu items are hidden automatically and `Python Ignore *.db` is checked.
+
 ---
-1. 点选绘图
-> “点选绘图”在不明确看哪一种日志数据时使用。
-> 比如：对于飞机的某种奇怪表现，往往不能立刻明确是哪里出了问题，这时怀疑对象泛围大，用点选方式为猜测快速提供依据。
 
-![ArduPilotLog_3_ClickPlot.png](https://github.com/SuWeipeng/img/raw/master/1_ArduPilotLog/ArduPilotLog_3_ClickPlot.png)
+### 2. Three Plotting Workflows
 
-2. 数据分析窗（点选绘图Plus）
-> “数据分析窗”在小泛围锁定目标数据时使用。
-> 比如：通过点选绘图已初步锁定某种现象与某几类数据表现相关`（注：少于10类）`，此时须要精确绘图。
+#### A. Click-to-Plot (Fast Exploration)
+1. Expand any message in the left message tree and check one or more fields to plot them immediately.
+2. **Preserve Zoom & Colors**:
+   - Adding a new curve while already zoomed in keeps your current **X-axis zoom window** and auto-scales Y.
+   - Unchecking a single curve removes only that curve without redrawing or shifting the colors of the remaining curves.
+3. **Plot Interactions**:
+   - **Drag** to pan, **Mouse Wheel** to zoom, **Click** to select a curve.
+   - **Right-click menu**:
+     - `Clear` — Clear all curves and uncheck the tree.
+     - `Reset graph` — Reset both X and Y axes to fit all data.
+     - `zoom X` / `zoom Y` / `Zoom All` — Restrict mouse-wheel zoom to X only, Y only, or both axes.
+4. **Split Table (`Tools → Split Table`)**:
+   - For multi-instance messages whose second field is an instance identifier (`I`, `Instance`, `C`, `IMU`, `Type`, `Id`, excluding `EV`/`MULT`/`UNIT`), enabling **Split Table** splits them into independent per-instance tables (`BARO` → `BARO0`, `BARO1`; `IMU` → `IMU0`, `IMU1`).
+   - The message tree displays them as a 3-level hierarchy (`Base Name → Instance → Field`), while legends, DB/CSV exports, and Python scripts use the internal table name (e.g., `BARO0.Alt`).
 
-<br/>打开“数据分析窗”</br>
-<br/>![ArduPilotLog_4_DataAnalyze.png](https://github.com/SuWeipeng/img/raw/master/1_ArduPilotLog/ArduPilotLog_4_DataAnalyze.png)</br>
-<br/>“数据分析窗”说明</br>
-<br/>![ArduPilotLog_5_DataAnalyze.png](https://github.com/SuWeipeng/img/raw/master/1_ArduPilotLog/ArduPilotLog_5_DataAnalyze.png)</br>
-<br/>通过“数据分析窗”绘图</br>
-<br/>![ArduPilotLog_6_DataAnalyze.jpg](https://github.com/SuWeipeng/img/raw/master/1_ArduPilotLog/ArduPilotLog_6_DataAnalyze.jpg)</br>
+#### B. Data Analyze Panel (`Tools → Data Analyze`)
+A 10-channel QML panel for precise multi-curve alignment and comparison:
 
-3. 脚本绘图
-> “脚本绘图”用于反复验证已锁定的目标数据是否合理的情形。
-> 将与当前问题有关的数据锁定后，往往需要多次采集 Log 日志，重复分析以便证实。这时使用脚本绘图比较方便，以免去每次点选、调整比例等麻烦。
+| Column | Description |
+|---|---|
+| **State** | Toggle visibility for each row (`1`–`10` = visible, `hide` = hidden). |
+| **Table / Field** | Select the real table name (e.g., `BARO0` when Split Table is on) and field. |
+| **Scale** | Y-axis scaling factor (`y = (raw + Y+) × Scale`), supporting up to **6 significant digits** (e.g., `0.017453` for deg→rad). |
+| **X+ / Y+** | Horizontal (raw time offset) and vertical offsets for phase alignment or stacking. |
+| **Line** | Line/marker style (`Normal`, `Line1`–`Line3`, `Dot1`–`Dot3`, `Mark1`–`Mark3`). |
+| **Color** | 10 predefined colors; colors already used by visible rows are hidden from other rows' dropdowns. |
 
-<br/>加载脚本</br>
-<br/>![ArduPilotLog_7_ScriptPlot.png](https://github.com/SuWeipeng/img/raw/master/1_ArduPilotLog/ArduPilotLog_7_ScriptPlot.png)</br>
-<br/>![ArduPilotLog_8_ScriptPlot.png](https://github.com/SuWeipeng/img/raw/master/1_ArduPilotLog/ArduPilotLog_8_ScriptPlot.png)</br>
+- Changes in `Scale` / `X+` / `Y+` apply automatically on **Enter** or **focus loss**.
+- Bottom buttons: **`Init`** (reset all channels) and **`Hide All`** (hide all channels in one pass).
 
-<br/>脚本语法如下图（也可见 **[conf/ReadMe.md](https://github.com/SuWeipeng/ArduPilotLog/blob/master/conf/ReadMe.md)**）</br>
-![ArduPilotLog_9_ScriptPlot.png](https://github.com/SuWeipeng/img/raw/master/1_ArduPilotLog/ArduPilotLog_9_ScriptPlot.png)
+#### C. `.conf` Script Plotting (`File → Load *.conf`)
+Save repeatable debugging views as plain-text `.conf` files (32 built-in ArduPilot examples are in [`conf/`](conf/)).
 
-## 编译方法
-ArduPilotLog 软件架构源于[qgroundcontrol](https://github.com/mavlink/qgroundcontrol)，因此[编译方法](https://dev.qgroundcontrol.com/en/getting_started/)与QGC相同。
+```text
+# Comments start with '#' (blank lines and surrounding spaces are ignored)
 
-## 发布方法
-Release 编译完成后**不需要手动运行 windeployqt**：`APLSetup.pri` 里配置了 `QMAKE_POST_LINK`，每次链接完成后自动调用 windeployqt（带 `--qmldir=src`，会扫描 `src/*.qml` 的 import，把 Qt6 相关 DLL 和 qml 插件目录一并拷入），所以 `build/.../release` 目录编译完就是绿色免安装目录，**直接整个文件夹复制给别人即可用**。
+# 1. Basic curve: Table.Field.LineStyle.Color
+ATT.DesRoll.0.0
+ATT.Roll.0.2
 
-两个注意点：
-1. **MSVC 运行库不在自动部署范围内**（windeployqt 用了 `--no-compiler-runtime` 参数）。目标电脑若没有装过 VC++ 2015-2022 Redistributable (x64)，运行会提示找不到 `VCRUNTIME140.dll`。解决办法二选一：让对方安装 VC++ 运行库，或从本机 `C:\Windows\System32` 手动复制 `vcruntime140.dll`、`vcruntime140_1.dll`、`msvcp140.dll` 三个文件到 exe 同目录。
-2. 程序运行时以相对路径读写 exe 同目录下的 `settings.json`、`confdir.txt`，以及日志目录下的 `PyTool/` 脚本文件夹，换电脑时如需保留配置请一并复制（不带也能用，首次运行会自动生成默认 settings.json）。
+# 2. Scaled / shifted curve: Table.Field.LineStyle.Color(Scale, OffsetX, OffsetY)
+ATT.DesYaw.0.0(0.01745329252, 0, 0)
+IMU.AccX.0.1(0.2, 0, 101070)
 
-## 软件的由来
-<br/>起初只是为了学习QGC，QGC功能多、代码构架复杂不是一下就能看懂的。</br>
-<br/>后来在研究ardupilot的过程中经常要分析Log。使用过MissionPlanner、APM Planner等软件看Log日志，有几个体验一直觉得不爽：</br>
-1. MissionPlanner最难受的是有时看看日志会卡死。
-2. 我更关心图线，不是很在意数据，而界面留了一部分展示数据，每次都要手动拉小数据部分。
-3. “看Log日志数据”只是这些软件的“一部分”功能。也就是说每次为了看数据，必须先要打开这些软件，等待其余功能加载完毕，然后点到这个功能，浪费时间。
-4. 于上位机的角度讲，QGC的界面划分和操作方式更适合我，却单单缺少查看Log日志数据这个功能。
+# 3. Horizontal reference line: <const> Table:Value LineStyle.Color  (or <> Table:Value LineStyle.Color)
+<const> BARO:200 0.0
+<> PIDY:0.465421133865 0.6
+```
 
-<br/>基于以上原因，就自己写个软件搞定自己的需求吧。</br>
+- **LineStyle (`0`–`9`)**: `0` Normal · `1` Bold (2px) · `2` Shaded · `3` Bold+Shaded · `4` Dashed · `5` Bold Dotted · `6` Dash-Dot+Shaded · `7` Line+Hollow Circle · `8` Line+Filled Disc · `9` Hollow Circle Only
+- **Color (`0`–`9`)**: `0` Red · `1` Green · `2` Blue · `3` Purple · `4` Brown · `5` Pink · `6` DeepSkyBlue · `7` Orange · `8` DarkCyan · `9` Gold
+- The `.conf` directory is remembered automatically via `confdir.txt` (or `<log_dir>/conf/` if present).
 
-## 作者本人对此软件的评价
-1. 这不是一个完美的软件。
-2. 这个软件最初是以学习为目的而写的，没有走太完整的功能设计过程，业余时间想到哪写到哪。若要完美整合已实现的功能，就要重构了。
-3. 代码适合想学QGC的朋友们看（看git的开发流程log，都是0起点开始的）。
-4. 软件适合正在学习或调试ardupilot的朋友们使用。
-由其是 **“脚本绘图”** 功能，**其目的就是给无形的经验累积提供一个容身之所**，让经验有形，便于自我反复推敲和与人交流。
-5. 代码开发过程中经历了：QGC架构分析、用户体验设计、功能模块拆分与整合等过程，麻雀小可能还有点丑，但五脏全。
+---
 
-## 软件涉及到的知识点
-> 跟我一样0起点想学QGC的朋友可能关心这些，在此简单例举。
-1. QGC架构。
-2. QT ui界面开发。
-3. QT QML界面开发。
-4. QT ui 与 QML 整合方法。
-5. QT SQLite 数据库。
-6. QT 界面与后台数据的分离与整合。
-7. QT 信号与槽通信机制。
-8. QT 二进制文件读写。
-9. QT 文本文件读取。
-10. QT 正则表达式使用。
-11. ardupilot 日志文件结构。
-12. qcustomplot 绘图插件。
-13. QGC qCDebug()分类控制显示调试日志的方法。
+### 3. Time Tracer (`Show TimeUS`) & Time-Window Trimming (`Trim`)
 
-## 对于更进一步的数据分析
-本软件以快速显示图线为目的，对于三种绘图方式仍不能满足的数据分析需求，则须将数据导入MATLAB（诸如：给数据进行低通滤波、数据作为控制仿真的输入等需求。）
-<br/>[将数据导入MATLAB的脚本点此链接](https://github.com/SuWeipeng/ArduPilotLog/tree/master/matlab)</br>
+1. Enable **`Tools → Show TimeUS`**: a red dashed cursor line follows the mouse and displays the exact timestamp at the top of the plot (`us` for `TimeUS` logs, `ms` for `TimeMS` logs).
+2. **Left-click** two points on the plot to place two fixed red dashed markers (automatically keeps the two most recent clicks).
+   - Once two markers are placed, the 2nd marker automatically displays the elapsed duration **`(Δt: X.XXX s)`**, and the sorted start/end timestamps are staged as `trim_from` / `trim_to`.
+3. Click **`File → Trim`**: writes `trim_from` / `trim_to` to `settings.json` and re-decodes the log keeping only data inside `[trim_from, trim_to]`.
+   - Metadata/parameter messages (`PARM`, `FMTU`, `UNIT`, `MULT`) are **automatically exempted and preserved**.
+4. Exporting after Trim appends `_trim` to the output `.db` / `_csv` name.
+5. **Reset Trim**: Disable `Show TimeUS` (or click `Clear` to remove markers) and click **`File → Trim`** again to reset `trim_from = 0, trim_to = 0` and restore the full log.
 
-## arduplilot日志数据的交换
-<br/>本软件设计的目的之一是：让不同平台能方便的使用Log日志数据。因此引入了SQLite数据库。</br>
-<br/>数据的存在形式：ardupilot存入SD卡中的 \*.bin 二进制格式，转到 SQLite 数据库的 \*.db 格式。</br>
-<br/>![ArduPilotLog_10_SQLite.png](https://github.com/SuWeipeng/img/raw/master/1_ArduPilotLog/ArduPilotLog_10_SQLite.png)</br>
-* MATLAB、Excel等可通过\*.db文件获取日志内容。
-* 对数据感兴趣的时候，可通过 SQLite Expert 之类软件直接展示数据内容。
+---
 
-## 后续的更新
-本软件后续会把作者已知未实现的功能写个 feature list，已知 bug 写个 bug list。对于 feature 和 bug 的划分是软件开发纠分不清的问题，在此作者表示：后续这些只是个 list 而已，很可能不会再加入新 feature 或解决小 bug（致命 bug 除外）。
+### 4. Exporting Data & Python / MATLAB Integration
 
-**后续更新会往以下几个方向发展：**
-1. 分享一些开发过程中的心得。
-2. 对某个知识点的剖析。
-3. 加入新的 *.conf 绘图脚本（分享ardupilot“有形的”经验）
-4. 软件开发经验分享：
-1）说说软件架构是什么，为什么重要。
-2）说说本软件开发的功能设计、功能模块划分与整合是怎样体现的。
-3）说说本软件为提升用户体验感而做了哪些改进。
-4）说说当有上位机开发需求的时候，应该怎样入手。
-5）其他各种想到的值得分享的东西。
+#### Export to SQLite (`File → Export *.db`)
+- Exports all cached message tables into a single SQLite file (default name: `<log>[_<filter>-<mode>][_trim].db`) in a background thread with progress bar feedback.
+- Contains `maintable` (message ID, length, name, format, labels) plus one SQL table per message (`LineNo INTEGER PRIMARY KEY` + message columns).
 
-**这是一个因学习而生的项目，它未来更大的意义不是从丑小鸭进化成白天鹅，而是为同样0起点的后来人铺上一块前往更高层次的砖。**
+#### Export to CSV (`File → Export *.csv`)
+- Exports into `<log>_csv/` with one `<MessageName>.csv` per message plus `metadata.json`.
+- Also supports automatic CSV export on every `.bin` load by setting `"save_csv": true` in `settings.json`.
+- String fields containing commas/quotes/newlines (such as `MSG.Message`) are RFC-quoted to keep CSV columns intact.
 
-## 喜欢交流的朋友可以加作者微信
-<br/>![weixin.png](https://github.com/SuWeipeng/img/raw/master/weixinhaoyou.png)</br>
+#### Python Script Workflow (`Generate .py` & `Load *.py`)
+1. Configure `"python_path"` in `settings.json` (e.g., `"C:/ProgramData/anaconda3/python.exe"`).
+2. Check the fields of interest in the left message tree.
+3. Click **`File → Generate .py for DB`** or **`File → Generate .py for CSV`**:
+   - Automatically creates `<log_dir>/PyTool/` and `<log_dir>/PyTool/utilities/` (`LogDBParser.py`, `LogCSVParser.py`, `MathCommon.py`, `utilities.py`) along with example scripts.
+   - Generates `generated_for_db.py` or `generated_for_csv.py` inside `PyTool/`, reading each selected message table once and binding columns to Python variables.
+4. Customize the script with matplotlib / numpy and run it directly via **`File → Load *.py`** (passing the `.db` file or `_csv` folder automatically as `sys.argv[1]`). If `python_path` is invalid or the script exits with an error, a dialog displays the diagnostic output.
+5. Check/uncheck **`File → Python Ignore *.db`** to control whether `Load *.py` prefers `.db` or `_csv`.
+
+#### MATLAB Integration
+- See [`matlab/`](matlab/) for scripts that load exported `.db` logs into MATLAB for filtering or control-system simulation.
+
+---
+
+## Binary Log Decoding Rules (Important!)
+
+> [!IMPORTANT]
+> **Automatic `/ 100.0` Scaling for `c`, `C`, `e`, `E` Format Types**
+>
+> During binary decoding, ArduPilot DataFlash format characters **`c`**, **`C`**, **`e`**, and **`E`** (which ArduPilot stores as scaled integers `× 100`, e.g., centidegrees / centimeters / centivolts) are **automatically divided by `100.0` (`raw_value / 100.0`)**!
+>
+> This `/ 100.0` conversion is applied consistently across **all** outputs of ArduPilotLog:
+> 1. **In-app plotting** (`APLDataCache::getData`)
+> 2. **SQLite `.db` export** (`APLDataCache::parseBinaryData` → stored as `REAL`)
+> 3. **CSV export** (`APLDataCache::exportToFile`)
+>
+> **Do NOT divide `c` / `C` / `e` / `E` columns by 100 again** in your downstream Python, MATLAB, or SQL scripts!
+> Conversely, note that **`L`** (`int32` latitude/longitude stored as `deg × 1e7`) is **NOT** scaled during decoding and remains a raw `INTEGER`.
+
+### Full Format Character Reference
+
+| Format Char | Size (Bytes) | Raw Binary Type | Decoding Behavior in ArduPilotLog | SQLite Column Type | Notes |
+|---|---|---|---|---|---|
+| **`c`** | 2 | `int16_t` | **`raw / 100.0`** | `REAL` | **Scaled by `1/100`** (e.g., `ATT.Roll`, `ATT.Pitch`, centidegrees → degrees) |
+| **`C`** | 2 | `uint16_t` | **`raw / 100.0`** | `REAL` | **Scaled by `1/100`** (e.g., `ATT.Yaw`, `ATT.DesYaw`) |
+| **`e`** | 4 | `int32_t` | **`raw / 100.0`** | `REAL` | **Scaled by `1/100`** (signed 32-bit `×100` value) |
+| **`E`** | 4 | `uint32_t` | **`raw / 100.0`** | `REAL` | **Scaled by `1/100`** (unsigned 32-bit `×100` value) |
+| **`L`** | 4 | `int32_t` | Raw integer (**no scaling**) | `INTEGER` | Latitude/Longitude (`deg × 1e7`); divide by `1e7` yourself if degrees are needed |
+| **`a`** | 64 | `int16_t[32]` | **Expanded into 32 columns** | `INTEGER` × 32 | Exported as `<label>0` .. `<label>31` in both SQLite DB and CSV; not directly plottable as a single scalar |
+| `b` / `B` | 1 | `int8_t` / `uint8_t` | Raw integer | `INTEGER` | — |
+| `M` | 1 | `uint8_t` | Raw integer | `INTEGER` | ArduPilot flight mode number |
+| `h` / `H` | 2 | `int16_t` / `uint16_t` | Raw integer | `INTEGER` | — |
+| `i` / `I` | 4 | `int32_t` / `uint32_t` | Raw integer | `INTEGER` | `I` is also used for `TimeMS` in legacy logs |
+| `q` / `Q` | 8 | `int64_t` / `uint64_t` | Raw integer | `INTEGER` | `Q` is used for `TimeUS` (microseconds) |
+| `f` | 4 | `float` | IEEE 754 float | `REAL` | `NaN`/`Inf` replaced with `0.0` in CSV export (9 significant digits) |
+| `d` | 8 | `double` | IEEE 754 double | `REAL` | `NaN`/`Inf` replaced with `0.0` in CSV export (15 significant digits) |
+| `n` / `N` / `Z` | 4 / 16 / 64 | `char[4/16/64]` | UTF-8 string | `TEXT` | RFC-quoted in CSV export if containing `,`, `"`, or newlines |
+
+---
+
+## Configuration Files
+
+### `settings.json` (in executable working directory)
+Auto-created on first run and updated cleanly via `QJsonDocument`:
+
+```json
+{
+    "opendir": "D:/Log",
+    "table_split": false,
+    "save_csv": false,
+    "trim_from": 0,
+    "trim_to": 0,
+    "filter_file": null,
+    "python_path": "C:/ProgramData/anaconda3/python.exe",
+    "python_ingnore_db": false
+}
+```
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `opendir` | string | `"D:/Log"` | Initial directory for the Open Log dialog (falls back to Desktop if absent). |
+| `table_split` | bool | `false` | Mirrors `Tools → Split Table`. Splits multi-instance messages by instance ID. |
+| `save_csv` | bool | `false` | Automatically exports CSV + `metadata.json` after decoding any `.bin` file. |
+| `trim_from` / `trim_to` | int | `0` | Trim window in raw log timestamps (`TimeUS` or `TimeMS`). Active when `trim_from < trim_to`. |
+| `filter_file` | string \| null | `null` | Path to message filter JSON (e.g., `"settings_filter.json"`). `null` disables filtering. |
+| `python_path` | string \| null | `null` | Path to Python executable used by `File → Load *.py`. |
+| `python_ingnore_db` | bool | `false` | Mirrors `File → Python Ignore *.db` (key spelling kept for backward compatibility). |
+
+### `settings_filter.json` (Optional Message Filter)
+Supports `//` single-line and `/* */` block comments. Auto-created if `filter_file` points to a non-existent path:
+
+```json
+{
+    "filter_mode": 0, // 0 = Include (whitelist), 1 = Exclude (blacklist)
+    "include": "ATT, BARO0",
+    "exclude": "IMU1, RCOU"
+}
+```
+
+- When `table_split` is `true`, you can filter either by specific instance name (e.g., `BARO0`) or base name (e.g., `BARO` in Include mode); filtered-out instances will not appear in the tree or exported DB/CSV.
+
+---
+
+## Building & Deployment
+
+### Prerequisites
+- **Qt 6** (`core`, `gui`, `sql`, `qml`, `quick`, `quickwidgets`, `widgets`, `printsupport`) — tested with Qt 6.12.0 + MSVC 2022 (x64) on Windows, and Qt 6 on Ubuntu Linux.
+- Build system: `qmake` (`ArduPilotLog.pro`). Architecture is inspired by [QGroundControl](https://github.com/mavlink/qgroundcontrol).
+
+### Build Steps (Windows / Qt Creator or CLI)
+1. Open `ArduPilotLog.pro` in Qt Creator (select Qt 6 MSVC2022 64-bit kit) and build **Release**, or run via Visual Studio x64 Developer Command Prompt:
+   ```bat
+   qmake ArduPilotLog.pro -spec win32-msvc
+   jom -f Makefile.Release
+   ```
+2. **Automatic Portable Packaging**: `APLSetup.pri` runs `windeployqt --no-compiler-runtime --qmldir=src` in `QMAKE_POST_LINK`. The resulting `build/.../release/` folder is ready to copy and run directly.
+   - Note: Target Windows machines need the **VC++ 2015–2022 Redistributable (x64)** (or copy `vcruntime140.dll`, `vcruntime140_1.dll`, `msvcp140.dll` next to `ArduPilotLog.exe`).
+3. **Linux / Ubuntu**: See [`deploy/`](deploy/) and [`doc/快捷方式建立说明.md`](doc/快捷方式建立说明.md) for desktop launcher setup.
+
+---
+
+## Background & Contact
+
+For the original story behind this project, QGC learning notes, and legacy screenshots, see **[项目初始功能 / Initial Features](doc/README_Initial.md)**.
