@@ -49,13 +49,13 @@ void APLReadConf::_decode(QTextStream &in) const
     QString lineStr;
     while(!in.atEnd())
     {
-        lineStr = in.readLine();
+        lineStr = in.readLine().trimmed();
 
-        if(lineStr.left(1).compare("#") == 0) continue;
-
-        if(!lineStr.isEmpty()){
-            conf.append(lineStr);
+        if (lineStr.isEmpty() || lineStr.startsWith('#')) {
+            continue;
         }
+
+        conf.append(lineStr);
     }
 
     MainWindow::getMainWindow()->set_conf(conf);

@@ -437,15 +437,19 @@ void SaveAsWorker::run(const QString &dbdir)
 
     apldb.buf2DB(); // Process maintable items and clear buffers
 
+    // 统计总行数用于进度条反馈
+    qint64 totalRows = 0;
+    for (auto it = dataCache->getBinaryStore().constBegin(); it != dataCache->getBinaryStore().constEnd(); ++it) {
+        totalRows += it.value().size();
+    }
+    qint64 processedRows = 0;
+
     // 逐表流式转换插入: 解析一块就写入一块, 避免整个数据集以 QVariant 形式驻留内存
     const int kParseChunkSize = 10000;
     for (auto it = dataCache->getBinaryStore().constBegin(); it != dataCache->getBinaryStore().constEnd(); ++it) {
         const QString &messageName = it.key();
         const QList<QByteArray> &binaryRows = it.value();
 
-        // Get the format string for this message type
-        // We need to retrieve the MessageData from APLDataCache's _store
-        // to get the format string.
         if (!dataCache->getStore().contains(messageName)) {
             qCDebug(DIALOG_LOG) << "Format not found for message: " << messageName;
             continue;
@@ -462,15 +466,27 @@ void SaveAsWorker::run(const QString &dbdir)
             batch.append(dataCache->parseBinaryData(row, formatArray));
             if (batch.size() >= kParseChunkSize) {
                 lineNo = apldb.insertBatchData(messageName, batch, lineNo);
+                processedRows += batch.size();
+                if (totalRows > 0) {
+                    emit send_process(processedRows, totalRows);
+                }
                 batch.clear();
             }
         }
         if (!batch.isEmpty()) {
             apldb.insertBatchData(messageName, batch, lineNo);
+            processedRows += batch.size();
+            if (totalRows > 0) {
+                emit send_process(processedRows, totalRows);
+            }
         }
     }
 
-    apldb.close(); // Close the database connection
+    if (totalRows > 0) {
+        emit send_process(totalRows, totalRows);
+    }
+
+    apldb.closeConnection(); // 关闭并移除本线程独立的 SQLite 连接
 
     emit saveAsDone();
 }
@@ -487,6 +503,12 @@ Dialog::Dialog(QWidget *parent)
     connect(_qfiledialog,  &QFileDialog::fileSelected, _aplRead, &APLRead::getFileDir);
     connect(this, &Dialog::saveAsStart, _worker, &SaveAsWorker::run);
     connect(_worker, &SaveAsWorker::saveAsDone, this, &Dialog::saveAsDone);
+    connect(_worker, &SaveAsWorker::send_process, _aplRead, &APLRead::calc_process);
+    connect(_workThread, &QThread::finished, _worker, &QObject::deleteLater);
+    if (APLDataCache::get_singleton()) {
+        connect(APLDataCache::get_singleton(), &APLDataCache::csvExported,
+                this, &Dialog::onCsvExported, Qt::QueuedConnection);
+    }
 
     loadSettings(); // 在构造函数中加载设置
 
@@ -567,98 +589,116 @@ void Dialog::loadSettings()
     if (jsonObj.contains("table_split") && jsonObj["table_split"].isBool()) {
         _table_split = jsonObj["table_split"].toBool();
         qCDebug(DIALOG_LOG) << "table_split from settings.json:" << _table_split;
-        _trim_from = jsonObj["trim_from"].toInteger();
-        _trim_to   = jsonObj["trim_to"].toInteger();
-        APLDataCache* cache = APLDataCache::get_singleton();
-        if (cache) {
-            cache->setTableSplit(_table_split);
-            cache->setSaveCSV(jsonObj["save_csv"].toBool());
-            cache->setTrimFrom(_trim_from);
-            cache->setTrimTo(_trim_to);
-        }
+    } else {
+        _table_split = false;
+    }
+
+    bool save_csv = false;
+    if (jsonObj.contains("save_csv") && jsonObj["save_csv"].isBool()) {
+        save_csv = jsonObj["save_csv"].toBool();
+    }
+
+    _trim_from = jsonObj.contains("trim_from") ? static_cast<quint64>(qMax<qint64>(0, jsonObj["trim_from"].toInteger())) : 0;
+    _trim_to   = jsonObj.contains("trim_to")   ? static_cast<quint64>(qMax<qint64>(0, jsonObj["trim_to"].toInteger()))   : 0;
+
+    if (APLDataCache* cache = APLDataCache::get_singleton()) {
+        cache->setTableSplit(_table_split);
+        cache->setSaveCSV(save_csv);
+        cache->setTrimFrom(_trim_from);
+        cache->setTrimTo(_trim_to);
     }
 
     // --- Start of Filter Function Logic ---
-    if (jsonObj.contains("filter_file") && jsonObj["filter_file"].isString()) {
+    _filter_file.clear();
+    _filter_mode = -1;
+    _filter_include.clear();
+    _filter_exclude.clear();
+    if (jsonObj.contains("filter_file") && jsonObj["filter_file"].isString() && !jsonObj["filter_file"].toString().isEmpty()) {
         _filter_file = jsonObj["filter_file"].toString();
         qCDebug(DIALOG_LOG) << "filter_file from setting.json:" << _filter_file;
 
         QFile filterFile(_filter_file);
         if (!filterFile.exists()) {
-            // 创建默认设置内容
+            // 创建默认过滤规则文件，随后立即读取使其当次生效
             QString defaultJson = R"({
     "filter_mode": 0, // 0-Include, 1-Exclude
     "include": "ATT, BARO",
     "exclude": "ATT, BARO"
 })";
 
-            // 打开文件进行写入
             if (filterFile.open(QIODevice::WriteOnly)) {
                 filterFile.write(defaultJson.toUtf8());
                 filterFile.close();
-                qCDebug(DIALOG_LOG) << "Default settings.json created successfully.";
+                qCDebug(DIALOG_LOG) << "Default filter file created successfully:" << _filter_file;
             } else {
-                qCDebug(DIALOG_LOG) << "Failed to create settings.json file.";
-                return;
+                qCDebug(DIALOG_LOG) << "Failed to create filter file:" << _filter_file;
             }
         }
-        else if (!filterFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+
+        if (!filterFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
             qCDebug(DIALOG_LOG) << _filter_file << " read error!";
-        }
-        else
-        {
-            QByteArray jsonData = filterFile.readAll();
+            if (APLDataCache* cache = APLDataCache::get_singleton()) {
+                cache->setFilterMode(-1);
+                cache->setFilterFile(QString());
+            }
+        } else {
+            QByteArray filterJsonData = filterFile.readAll();
             filterFile.close();
 
-            QString cleanJsonString = preprocessJsonData(jsonData);
-            QJsonDocument jsonDoc = QJsonDocument::fromJson(cleanJsonString.toUtf8());
-            if (jsonDoc.isNull() || !jsonDoc.isObject()) {
-                qCDebug(DIALOG_LOG) << "Failed to create JSON doc or it's not a JSON object.";
-                return;
-            }
-
-            QJsonObject jsonObj = jsonDoc.object();
-
-            if (jsonObj.contains("filter_mode")) {
-                _filter_mode = jsonObj["filter_mode"].toInt();
-                qCDebug(DIALOG_LOG) << "filter_mode from" << _filter_file << " is: "<< ((_filter_mode==0) ? QString("Include") : QString("Exclude"));
-                _filter_include = jsonObj["include"].toString().split(",");
-                for (QString &str : _filter_include) {
-                    str = str.trimmed();
+            QString cleanJsonString = preprocessJsonData(filterJsonData);
+            QJsonDocument filterDoc = QJsonDocument::fromJson(cleanJsonString.toUtf8());
+            if (filterDoc.isNull() || !filterDoc.isObject()) {
+                qCDebug(DIALOG_LOG) << "Failed to create filter JSON doc or it's not a JSON object.";
+                if (APLDataCache* cache = APLDataCache::get_singleton()) {
+                    cache->setFilterMode(-1);
+                    cache->setFilterFile(QString());
                 }
-                _filter_exclude = jsonObj["exclude"].toString().split(",");
-                for (QString &str : _filter_exclude) {
-                    str = str.trimmed();
-                }
-                qCDebug(DIALOG_LOG) << "Include:" << _filter_include;
-                qCDebug(DIALOG_LOG) << "Exclude:" << _filter_exclude;
+            } else {
+                QJsonObject filterObj = filterDoc.object();
 
-                APLDataCache* cache = APLDataCache::get_singleton();
-                if (cache) {
-                    cache->setFilterMode(_filter_mode);
-                    cache->setFilterInclude(_filter_include);
-                    cache->setFilterExclude(_filter_exclude);
-                    cache->setFilterFile(_filter_file);
+                if (filterObj.contains("filter_mode")) {
+                    _filter_mode = static_cast<qint8>(filterObj["filter_mode"].toInt());
+                    qCDebug(DIALOG_LOG) << "filter_mode from" << _filter_file << " is: " << ((_filter_mode == 0) ? QString("Include") : QString("Exclude"));
+                    _filter_include = filterObj["include"].toString().split(",", Qt::SkipEmptyParts);
+                    for (QString &str : _filter_include) {
+                        str = str.trimmed();
+                    }
+                    _filter_exclude = filterObj["exclude"].toString().split(",", Qt::SkipEmptyParts);
+                    for (QString &str : _filter_exclude) {
+                        str = str.trimmed();
+                    }
+                    qCDebug(DIALOG_LOG) << "Include:" << _filter_include;
+                    qCDebug(DIALOG_LOG) << "Exclude:" << _filter_exclude;
+
+                    if (APLDataCache* cache = APLDataCache::get_singleton()) {
+                        cache->setFilterMode(_filter_mode);
+                        cache->setFilterInclude(_filter_include);
+                        cache->setFilterExclude(_filter_exclude);
+                        cache->setFilterFile(_filter_file);
+                    }
                 }
             }
         }
     } else {
-        APLDataCache* cache = APLDataCache::get_singleton();
-        if (cache) {
+        if (APLDataCache* cache = APLDataCache::get_singleton()) {
             cache->setFilterMode(-1);
+            cache->setFilterInclude(QStringList());
+            cache->setFilterExclude(QStringList());
+            cache->setFilterFile(QString());
         }
         qCDebug(DIALOG_LOG) << "filter_file is not configured.";
     }
     // --- End of Filter Function Logic ---
 
     // --- Start of Python Path Logic ---
+    _python_path.clear();
     if (jsonObj.contains("python_path") && jsonObj["python_path"].isString()) {
         _python_path = jsonObj["python_path"].toString();
         qCDebug(DIALOG_LOG) << "python_path from setting.json:" << _python_path;
 
         QFile pythonPath(_python_path);
         if (!pythonPath.exists()) {
-            _python_path = "";
+            _python_path.clear();
             qCDebug(DIALOG_LOG) << "Invalid python_path.";
         }
     }
@@ -667,6 +707,8 @@ void Dialog::loadSettings()
     if (jsonObj.contains("python_ingnore_db") && jsonObj["python_ingnore_db"].isBool()) {
         _python_ingnore_db = jsonObj["python_ingnore_db"].toBool();
         qCDebug(DIALOG_LOG) << "python_ingnore_db from settings.json:" << _python_ingnore_db;
+    } else {
+        _python_ingnore_db = false;
     }
     emit settingsLoaded(jsonObj);
 }
@@ -674,7 +716,7 @@ void Dialog::loadSettings()
 void Dialog::showFile()
 {
     QString log_dir = QString("%1").arg(QStandardPaths::writableLocation(QStandardPaths::DesktopLocation));
-    if(isDirExist(_opendir)){
+    if (isDirExist(_opendir)) {
         log_dir = _opendir;
     }
 
@@ -684,55 +726,54 @@ void Dialog::showFile()
                                                   ,"Binary files(*.bin *.BIN *.csv *.CSV)"
                                                   ,nullptr
                                                   ,QFileDialog::DontUseNativeDialog);
+    // 用户点击取消或未选择有效文件时，保留当前已加载日志与图线不被清空
+    if (logdir.isEmpty()) {
+        return;
+    }
+
+    QFileInfo fileInfo(logdir);
+    QString suffix = fileInfo.suffix().toLower();
+    if (suffix != QLatin1String("csv") && suffix != QLatin1String("bin")) {
+        return;
+    }
+
+    MainWindow* mainWin = MainWindow::getMainWindow();
+    mainWin->ui().treeWidget->clear();
+    mainWin->clearGraph();
+
     _logdir = logdir;
-    APLDataCache::get_singleton()->reset();
     loadSettings();
 
-    QFileInfo fileInfo(_logdir);
-    QString suffix = fileInfo.suffix().toLower();
     _csv_mode = false;
     _csvFilesMap.clear();
-    MainWindow::getMainWindow()->ui().actiongenPyDB->setVisible(false);
-    MainWindow::getMainWindow()->ui().actiongenPyCSV->setVisible(false);
-    MainWindow::getMainWindow()->ui().actionExportCSV->setVisible(true);
-    MainWindow::getMainWindow()->ui().actionSaveDBFile->setVisible(true);
-    MainWindow::getMainWindow()->ui().actionTrim->setVisible(true);
-    QList<QAction*> actions = MainWindow::getMainWindow()->ui().menuTools->actions();
-    actions.at(2)->setVisible(true);
-    if (suffix.compare("csv", Qt::CaseInsensitive) == 0) {
+    mainWin->ui().actiongenPyDB->setVisible(false);
+    mainWin->ui().actiongenPyCSV->setVisible(false);
+    mainWin->ui().actionExportCSV->setVisible(true);
+    mainWin->ui().actionSaveDBFile->setVisible(true);
+    mainWin->ui().actionTrim->setVisible(true);
+    mainWin->setSplitActionVisible(true);
+
+    if (suffix == QLatin1String("csv")) {
+        APLDataCache::get_singleton()->reset();
         _csv_mode = true;
         ignore_db(true);
-        loadSettings();
+        mainWin->setIgnoreDBChecked(_python_ingnore_db);
+        mainWin->ui().actionExportCSV->setVisible(false);
+        mainWin->ui().actionSaveDBFile->setVisible(false);
+        mainWin->ui().actionTrim->setVisible(false);
+        mainWin->setSplitActionVisible(false);
+        mainWin->setWindowTitle(QString("ArduPilotLog ").append(logdir));
 
-        // 获取 QWidgetAction
-        QWidgetAction *actionPythonIgnoreDB = qobject_cast<QWidgetAction*>(
-            MainWindow::getMainWindow()->ui().menuFile->actions().at(7));
-
-        if (actionPythonIgnoreDB) {
-            // 获取内部的 QCheckBox
-            QCheckBox *checkBox = qobject_cast<QCheckBox*>(actionPythonIgnoreDB->defaultWidget());
-            if (checkBox) {
-                checkBox->setChecked(_python_ingnore_db);
-            }
-        }
-        MainWindow::getMainWindow()->ui().actionExportCSV->setVisible(false);
-        MainWindow::getMainWindow()->ui().actionSaveDBFile->setVisible(false);
-        MainWindow::getMainWindow()->ui().actionTrim->setVisible(false);
-        actions.at(2)->setVisible(false);
         QString baseName = fileInfo.completeBaseName();
         QString dirPath = fileInfo.absolutePath();
-
-        qCDebug(DIALOG_LOG) << baseName << dirPath << fileInfo.dir().dirName();;
+        qCDebug(DIALOG_LOG) << baseName << dirPath << fileInfo.dir().dirName();
 
         CSVProcessor processor(dirPath);
-
-        // 获取所有CSV文件和表头的映射
         _csvFilesMap = processor.getAllCSVFilesWithHeaders();
 
         emit gotCSVDir();
-
-    } else if (suffix.compare("bin", Qt::CaseInsensitive) == 0) {
-        _db_name = "";
+    } else if (suffix == QLatin1String("bin")) {
+        _db_name.clear();
         emit _qfiledialog->fileSelected(_logdir);
         qCDebug(DIALOG_LOG) << _logdir;
     }
@@ -746,13 +787,25 @@ QStringList Dialog::got_csvFieldData(const QString& fileName, const QString& fie
     return processor.getColumnData(fileName, fieldName);
 }
 
+QMap<QString, QStringList> Dialog::got_csvMultipleFieldData(const QString& fileName, const QStringList& fieldNames) const
+{
+    QFileInfo fileInfo(_logdir);
+    QString dirPath = fileInfo.absolutePath();
+    CSVProcessor processor(dirPath);
+    return processor.getMultipleColumnsData(fileName, fieldNames);
+}
+
 void Dialog::saveFile()
 {
-    QString file_name = _aplRead->getFileName().section('.',0,0);
+    if (_aplRead->getFileName().isEmpty()) {
+        return;
+    }
+
+    QString file_name = QFileInfo(_aplRead->getFileName()).completeBaseName();
     QString suffix = ".db";
-    if(_filter_file.length()>0) {
+    if (_filter_file.length() > 0) {
         file_name.append("_");
-        file_name.append(_filter_file.section('.',0,0));
+        file_name.append(QFileInfo(_filter_file).completeBaseName());
         file_name.append(QString("-%1").arg(_filter_mode));
     }
     if (_trim_from < _trim_to) {
@@ -763,131 +816,94 @@ void Dialog::saveFile()
                                                   ,"Save as DB file"
                                                   ,QString("%1/%2").arg(_aplRead->getFilePath(), file_name)
                                                   ,"DB files(*.db)");
-    _db_name = dbdir;
-    if (!dbdir.isNull())
-    {
+    if (!dbdir.isEmpty()) {
+        _db_name = dbdir;
         ignore_db(false);
-        loadSettings();
-
-        // 获取 QWidgetAction
-        QWidgetAction *actionPythonIgnoreDB = qobject_cast<QWidgetAction*>(
-            MainWindow::getMainWindow()->ui().menuFile->actions().at(7));
-
-        if (actionPythonIgnoreDB) {
-            // 获取内部的 QCheckBox
-            QCheckBox *checkBox = qobject_cast<QCheckBox*>(actionPythonIgnoreDB->defaultWidget());
-            if (checkBox) {
-                checkBox->setChecked(_python_ingnore_db);
-            }
-        }
-
+        MainWindow::getMainWindow()->setIgnoreDBChecked(_python_ingnore_db);
+        MainWindow::getMainWindow()->ui().progressBar->setValue(0);
+        MainWindow::getMainWindow()->ui().progressBar->setVisible(true);
         emit saveAsStart(dbdir);
     }
 }
 
 void Dialog::saveAsDone()
 {
+    MainWindow::getMainWindow()->ui().progressBar->setVisible(false);
     emit saveSuccess();
+}
+
+void Dialog::onCsvExported()
+{
+    ignore_db(true);
+    if (MainWindow* mainWin = MainWindow::getMainWindow()) {
+        mainWin->setIgnoreDBChecked(_python_ingnore_db);
+    }
+}
+
+void Dialog::_updateSettingsJson(const QVariantMap &updates)
+{
+    QFile file(QString("settings.json"));
+    if (!file.exists()) {
+        loadSettings();
+    }
+
+    QJsonObject jsonObj;
+    if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+        file.close();
+        if (doc.isObject()) {
+            jsonObj = doc.object();
+        }
+    }
+
+    for (auto it = updates.constBegin(); it != updates.constEnd(); ++it) {
+        jsonObj.insert(it.key(), QJsonValue::fromVariant(it.value()));
+    }
+
+    if (file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+        file.write(QJsonDocument(jsonObj).toJson(QJsonDocument::Indented));
+        file.close();
+    }
+
+    loadSettings();
 }
 
 void Dialog::trim()
 {
     if (MainWindow::getMainWindow()->get_x_us().length() == 0) {
-        _trim_from =0;
+        _trim_from = 0;
         _trim_to = 0;
-        _db_name = "";
+        _db_name.clear();
     }
 
-    QFile file(QString("settings.json"));
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
-        return;
-    QTextStream in(&file);
-    QString out_line("");
-    while (!in.atEnd()) {
-        QString line = in.readLine();
+    QVariantMap updates;
+    updates.insert("trim_from", static_cast<qint64>(_trim_from));
+    updates.insert("trim_to", static_cast<qint64>(_trim_to));
+    _updateSettingsJson(updates);
 
-        if (line.indexOf("trim_from") != -1) {
-            QStringList list = line.split(":");
-            line = list[0]+": "+QString("%1").arg(_trim_from)+",";
-        }
-
-        if (line.indexOf("trim_to") != -1) {
-            QStringList list = line.split(":");
-            line = list[0]+": "+QString("%1").arg(_trim_to)+",";
-        }
-        out_line.append(line+"\n");
+    if (!_logdir.isEmpty() && !_csv_mode) {
+        MainWindow::getMainWindow()->ui().treeWidget->clear();
+        MainWindow::getMainWindow()->clearGraph();
+        emit _qfiledialog->fileSelected(_logdir);
     }
-    file.close();
-
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
-        return;
-    QTextStream out(&file);
-    out << out_line;
-    file.close();
-
-    loadSettings();
-
-    MainWindow::getMainWindow()->ui().treeWidget->clear();
-    MainWindow::getMainWindow()->clearGraph();
-    emit _qfiledialog->fileSelected(_logdir);
 }
 
 void Dialog::split(bool checked)
 {
-    QFile file(QString("settings.json"));
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
-        return;
-    QTextStream in(&file);
-    QString out_line("");
-    while (!in.atEnd()) {
-        QString line = in.readLine();
+    QVariantMap updates;
+    updates.insert("table_split", checked);
+    _updateSettingsJson(updates);
 
-        if (line.indexOf("table_split") != -1) {
-            QStringList list = line.split(":");
-            line = list[0]+": "+QString("%1").arg(checked ? "true" : "false")+",";
-        }
-
-        out_line.append(line+"\n");
+    if (!_logdir.isEmpty() && !_csv_mode) {
+        MainWindow::getMainWindow()->ui().treeWidget->clear();
+        MainWindow::getMainWindow()->clearGraph();
+        emit _qfiledialog->fileSelected(_logdir);
     }
-    file.close();
-
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
-        return;
-    QTextStream out(&file);
-    out << out_line;
-    file.close();
-
-    loadSettings();
-
-    MainWindow::getMainWindow()->ui().treeWidget->clear();
-    MainWindow::getMainWindow()->clearGraph();
-    emit _qfiledialog->fileSelected(_logdir);
 }
 
 void Dialog::ignore_db(bool checked)
 {
-    QFile file(QString("settings.json"));
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
-        return;
-    QTextStream in(&file);
-    QString out_line("");
-    while (!in.atEnd()) {
-        QString line = in.readLine();
-
-        if (line.indexOf("python_ingnore_db") != -1) {
-            QStringList list = line.split(":");
-            line = list[0]+": "+QString("%1").arg(checked ? "true" : "false");
-        }
-
-        out_line.append(line+"\n");
-    }
-    file.close();
-
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
-        return;
-    QTextStream out(&file);
-    out << out_line;
-    file.close();
-
-    loadSettings();
+    QVariantMap updates;
+    updates.insert("python_ingnore_db", checked);
+    _updateSettingsJson(updates);
 }

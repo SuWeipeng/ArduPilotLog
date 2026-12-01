@@ -1,9 +1,10 @@
 #include "APLDataCache.h"
-#include "mainwindow.h"
 #include <QJsonDocument>
 #include <QFile>
+#include <QFileInfo>
 #include <QDir>
 #include <QTextStream>
+#include <QtNumeric>
 
 APL_LOGGING_CATEGORY(APLDATACACHE_LOG,        "APLDataCacheLog")
 
@@ -26,6 +27,8 @@ void APLDataCache::reset()
     _maintable_names.clear();
     _maintable_formats.clear();
     _export_dir.clear();
+    trim_complete = false;
+    export_csv = false;
 }
 
 void APLDataCache::setTableSplit(bool enabled)
@@ -171,6 +174,18 @@ void APLDataCache::addData(const QString &name, const QString &new_name, const u
     if (_table_split && _instantiable_store.contains(name)) {
         const MessageData &messageData = _instantiable_store[name];
         const QString &new_table_name = new_name;
+
+        // 先执行过滤再注册拆分表，避免被过滤掉的实例作为空表残留在树和 DB maintable 中
+        if (_filter_mode == 0) {
+            if (!_filter_include.contains(new_name) && !_filter_include.contains(name)) {
+                return;
+            }
+        } else if (_filter_mode == 1) {
+            if (_filter_exclude.contains(new_name)) {
+                return;
+            }
+        }
+
         if (!_store.contains(new_table_name)) {
             QJsonObject js_obj = _metadata.value(name).toObject();
             addFormat(messageData.type, // Use cached type
@@ -182,36 +197,15 @@ void APLDataCache::addData(const QString &name, const QString &new_name, const u
             _split_base_of[new_table_name] = name;  // 记录拆分表名 → 基名，供界面分组显示用
         }
 
-        if (_filter_mode == 0) {
-            if (_filter_include.contains(new_name) == false) {
-                return;
-            }
-        } else if (_filter_mode == 1) {
-            if (_filter_exclude.contains(new_name) == true) {
-                return;
-            }
-        }
-
         // Add data to the instance-specific table
-        if (_trim_from < _trim_to) {
-            if (_cut_data(static_cast<quint8>(*(payload - 1)), _trim_from, _trim_to, *reinterpret_cast<const quint64*>(payload))){
-                _binary_store[new_table_name].append(QByteArray(reinterpret_cast<const char*>(payload), payload_len));
-            }
-            if (*reinterpret_cast<const quint64*>(payload) > _trim_to) {
-                trim_complete = true;
-            }
-        } else {
+        if (_shouldKeepRow(name, messageData.format, payload, payload_len)) {
             _binary_store[new_table_name].append(QByteArray(reinterpret_cast<const char*>(payload), payload_len));
         }
         return;
     }
     // --- End of Instance Splitting Logic ---
 
-    if (_trim_from < _trim_to) {
-        if (_cut_data(static_cast<quint8>(*(payload - 1)), _trim_from, _trim_to, *reinterpret_cast<const quint64*>(payload))){
-            _binary_store[name].append(QByteArray(reinterpret_cast<const char*>(payload), payload_len));
-        }
-    } else {
+    if (_shouldKeepRow(name, _store[name].format, payload, payload_len)) {
         _binary_store[name].append(QByteArray(reinterpret_cast<const char*>(payload), payload_len));
     }
 }
@@ -260,9 +254,9 @@ void APLDataCache::exportToFile(const QString &outputDir)
 
     QString export_dir(outputDir);
 
-    if(_filter_file.length()>0) {
+    if (_filter_file.length() > 0) {
         export_dir.append("_");
-        export_dir.append(_filter_file.section('.',0,0));
+        export_dir.append(QFileInfo(_filter_file).completeBaseName());
         export_dir.append("-");
         export_dir.append(QString("%1").arg(_filter_mode));
     }
@@ -270,26 +264,12 @@ void APLDataCache::exportToFile(const QString &outputDir)
     if (_trim_from < _trim_to) {
         export_dir.append("_trim");
     }
-    
+
     _export_dir = export_dir;
 
     QDir dir;
     if (!dir.exists(export_dir)) {
         dir.mkpath(export_dir);
-    }
-    MainWindow::getMainWindow()->dialog()->ignore_db(true);
-    MainWindow::getMainWindow()->dialog()->loadSettings();
-
-    // 获取 QWidgetAction
-    QWidgetAction *actionPythonIgnoreDB = qobject_cast<QWidgetAction*>(
-        MainWindow::getMainWindow()->ui().menuFile->actions().at(7));
-
-    if (actionPythonIgnoreDB) {
-        // 获取内部的 QCheckBox
-        QCheckBox *checkBox = qobject_cast<QCheckBox*>(actionPythonIgnoreDB->defaultWidget());
-        if (checkBox) {
-            checkBox->setChecked(MainWindow::getMainWindow()->dialog()->get_python_ingnore_db());
-        }
     }
 
     // Export data to CSV files
@@ -327,8 +307,8 @@ void APLDataCache::exportToFile(const QString &outputDir)
                     case 'H': { quint16 v; memcpy(&v, ptr, sizeof(v)); ptr += sizeof(v); rowValues << QString::number(v); break; }
                     case 'i': { qint32 v; memcpy(&v, ptr, sizeof(v)); ptr += sizeof(v); rowValues << QString::number(v); break; }
                     case 'I': { quint32 v; memcpy(&v, ptr, sizeof(v)); ptr += sizeof(v); rowValues << QString::number(v); break; }
-                    case 'f': { float v; memcpy(&v, ptr, sizeof(v)); ptr += sizeof(v); rowValues << QString::number(v); break; }
-                    case 'd': { double v; memcpy(&v, ptr, sizeof(v)); ptr += sizeof(v); rowValues << QString::number(v); break; }
+                    case 'f': { float v; memcpy(&v, ptr, sizeof(v)); ptr += sizeof(v); if (qIsNaN(v) || qIsInf(v)) v = 0.0f; rowValues << QString::number(v, 'g', 9); break; }
+                    case 'd': { double v; memcpy(&v, ptr, sizeof(v)); ptr += sizeof(v); if (qIsNaN(v) || qIsInf(v)) v = 0.0; rowValues << QString::number(v, 'g', 15); break; }
                     case 'c': { qint16 v; memcpy(&v, ptr, sizeof(v)); ptr += sizeof(v); rowValues << QString::number(v / 100.0); break; }
                     case 'C': { quint16 v; memcpy(&v, ptr, sizeof(v)); ptr += sizeof(v); rowValues << QString::number(v / 100.0); break; }
                     case 'e': { qint32 v; memcpy(&v, ptr, sizeof(v)); ptr += sizeof(v); rowValues << QString::number(v / 100.0); break; }
@@ -337,9 +317,9 @@ void APLDataCache::exportToFile(const QString &outputDir)
                     case 'M': { quint8 v; memcpy(&v, ptr, sizeof(v)); ptr += sizeof(v); rowValues << QString::number(v); break; }
                     case 'q': { qint64 v; memcpy(&v, ptr, sizeof(v)); ptr += sizeof(v); rowValues << QString::number(v); break; }
                     case 'Q': { quint64 v; memcpy(&v, ptr, sizeof(v)); ptr += sizeof(v); rowValues << QString::number(v); break; }
-                    case 'n': { char v[5] = {0}; memcpy(v, ptr, 4); ptr += 4; rowValues << v; break; }
-                    case 'N': { char v[17] = {0}; memcpy(v, ptr, 16); ptr += 16; rowValues << v; break; }
-                    case 'Z': { char v[65] = {0}; memcpy(v, ptr, 64); ptr += 64; rowValues << v; break; }
+                    case 'n': { char v[5] = {0}; memcpy(v, ptr, 4); ptr += 4; rowValues << _sanitizeCSVFieldName(QString::fromUtf8(v)); break; }
+                    case 'N': { char v[17] = {0}; memcpy(v, ptr, 16); ptr += 16; rowValues << _sanitizeCSVFieldName(QString::fromUtf8(v)); break; }
+                    case 'Z': { char v[65] = {0}; memcpy(v, ptr, 64); ptr += 64; rowValues << _sanitizeCSVFieldName(QString::fromUtf8(v)); break; }
                     case 'a': {
                         for (int k = 0; k < 32; ++k) {
                             qint16 v;
@@ -361,14 +341,17 @@ void APLDataCache::exportToFile(const QString &outputDir)
         jsonFile.write(QJsonDocument(_metadata).toJson());
         jsonFile.close();
     }
+
+    // 通过信号通知主线程更新 ignore_db 设置和菜单复选框，避免后台线程跨线程操作 UI
+    emit csvExported();
 }
 
 QString APLDataCache::_sanitizeCSVFieldName(const QString& fieldName) const
 {
     QString sanitized = fieldName.trimmed();
 
-    // CSV中如果字段名包含逗号、引号或换行符，需要用引号包围
-    if (sanitized.contains(',') || sanitized.contains('"') || sanitized.contains('\n')) {
+    // CSV中如果字段值包含逗号、引号或换行符，需要用引号包围
+    if (sanitized.contains(',') || sanitized.contains('"') || sanitized.contains('\n') || sanitized.contains('\r')) {
         sanitized.replace('"', "\"\"");  // 转义引号
         sanitized = "\"" + sanitized + "\"";
     }
@@ -559,18 +542,43 @@ QVector<QVariant> APLDataCache::parseBinaryData(const QByteArray& data, const QB
 }
 
 bool
-APLDataCache::_cut_data(quint8 id, quint64 start_time, quint64 stop_time, quint64 now)
+APLDataCache::_shouldKeepRow(const QString& tableName, const QString& format, const uchar* payload, int payload_len)
 {
-    bool res = true;
-    switch(id){
-    case 32: // PARM
-    case 108: // FMTU
-        break;
-    default:
-        if(now < start_time || now > stop_time){
-            res = false;
-        }
+    if (_trim_from >= _trim_to) {
+        return true;
     }
 
-    return res;
+    // 按消息名豁免元数据与参数表，不依赖固件版本相关的固定消息 ID
+    if (tableName == QLatin1String("PARM") ||
+        tableName == QLatin1String("FMTU") ||
+        tableName == QLatin1String("UNIT") ||
+        tableName == QLatin1String("MULT")) {
+        return true;
+    }
+
+    if (format.isEmpty()) {
+        return true;
+    }
+
+    quint64 now = 0;
+    const char firstChar = format[0].toLatin1();
+    if (firstChar == 'Q' && payload_len >= 8) {
+        memcpy(&now, payload, sizeof(now));
+    } else if (firstChar == 'I' && payload_len >= 4) {
+        quint32 now32 = 0;
+        memcpy(&now32, payload, sizeof(now32));
+        now = now32;
+    } else {
+        // 非时间戳开头的消息不做时间窗口裁剪，避免把非时间字节误判为超限而提前中止解码
+        return true;
+    }
+
+    if (now > _trim_to) {
+        trim_complete = true;
+        return false;
+    }
+    if (now < _trim_from) {
+        return false;
+    }
+    return true;
 }

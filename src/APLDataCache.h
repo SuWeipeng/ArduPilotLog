@@ -76,6 +76,9 @@ public:
     bool trim_complete = false;
     bool export_csv    = false;
 
+signals:
+    void csvExported();
+
 private:
     static APLDataCache* _singleton;
 
@@ -97,7 +100,7 @@ private:
     QString                    _filter_file;
     QString                    _export_dir;
 
-    bool    _cut_data(quint8 id, quint64 start_time, quint64 stop_time, quint64 now);
+    bool    _shouldKeepRow(const QString& tableName, const QString& format, const uchar* payload, int payload_len);
     QString _sanitizeCSVFieldName(const QString& fieldName) const;
 };
 

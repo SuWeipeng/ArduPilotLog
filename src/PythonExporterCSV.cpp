@@ -1,5 +1,6 @@
 #include "PythonExporterCSV.h"
 #include <QDebug>
+#include <QDir>
 
 PythonExporterCSV* PythonExporterCSV::_singleton = nullptr;
 
@@ -76,7 +77,7 @@ QString PythonExporterCSV::generatePythonCode()
     stream << "if len(sys.argv) > 1:\n";
     stream << "    log_folder_name = sys.argv[1]\n";
     stream << "else:\n";
-    stream << "    log_folder_name = \"" << m_logFolderName << "\"\n\n";
+    stream << "    log_folder_name = r\"" << QDir::fromNativeSeparators(m_logFolderName) << "\"\n\n";
 
     // 路径处理
     stream << "# Cross-platform path handling\n";

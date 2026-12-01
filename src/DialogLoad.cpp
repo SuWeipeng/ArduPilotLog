@@ -72,7 +72,8 @@ void DialogLoad::showFile()
                                                   ,"open plot config"
                                                   ,path
                                                   ,"Config files(*.conf)");
-    emit _qfileDialogLoad->fileSelected(confdir);
-
-    qCDebug(DialogLoad_LOG) << confdir;
+    if (!confdir.isEmpty()) {
+        emit _qfileDialogLoad->fileSelected(confdir);
+        qCDebug(DialogLoad_LOG) << confdir;
+    }
 }

@@ -4,7 +4,9 @@
 #include "mainwindow.h"
 #include "APLRead.h"
 #include <QFileDialog>
+#include <QMessageBox>
 #include <QProcess>
+#include <QSharedPointer>
 
 APL_LOGGING_CATEGORY(DIALOGPYTHON_LOG,        "DialogPythonLog")
 
@@ -33,6 +35,47 @@ bool DialogPython::isDirExist(QString fullPath)
     return false;
 }
 
+QString DialogPython::ensurePyToolDir(const QString& basePath)
+{
+    if (basePath.isEmpty()) {
+        return QString();
+    }
+
+    QString pythonDir = QString("%1/PyTool").arg(basePath);
+    QString utilitiesDir = QString("%1/utilities").arg(pythonDir);
+
+    if (!isDirExist(pythonDir)) {
+        QDir().mkpath(pythonDir);
+    }
+    if (!isDirExist(utilitiesDir)) {
+        QDir().mkpath(utilitiesDir);
+    }
+
+    auto writeIfMissing = [](const QString& filePath, const QByteArray& content) {
+        if (!QFile::exists(filePath)) {
+            QFile f(filePath);
+            if (f.open(QIODevice::WriteOnly | QIODevice::Text)) {
+                f.write(content);
+                f.close();
+            }
+        }
+    };
+
+    writeIfMissing(QString("%1/QuadPlane_example_01_DB.py").arg(pythonDir), example_01.toUtf8());
+    writeIfMissing(QString("%1/QuadPlane_example_02_DB.py").arg(pythonDir),
+                   (example_02_1_of_3 + example_02_2_of_3 + example_02_3_of_3).toUtf8());
+    writeIfMissing(QString("%1/example_log_download.txt").arg(pythonDir),
+                   QString("https://drive.google.com/drive/folders/1YHfcqXl9vxriioPVBlYudXmWCDvZKrsK?usp=sharing").toUtf8());
+    writeIfMissing(QString("%1/QuadPlane_example_01_CSV.py").arg(pythonDir), example_03.toUtf8());
+
+    writeIfMissing(QString("%1/LogDBParser.py").arg(utilitiesDir), lib_01.toUtf8());
+    writeIfMissing(QString("%1/MathCommon.py").arg(utilitiesDir), lib_02.toUtf8());
+    writeIfMissing(QString("%1/utilities.py").arg(utilitiesDir), lib_03.toUtf8());
+    writeIfMissing(QString("%1/LogCSVParser.py").arg(utilitiesDir), lib_04.toUtf8());
+
+    return pythonDir;
+}
+
 void DialogPython::showFile()
 {
     QString path = APLRead::getAPLRead()->getFilePath();
@@ -45,93 +88,41 @@ void DialogPython::showFile()
             QString confPath = QString("%1/PyTool").arg(parentPath);
             if (isDirExist(confPath)) {
                 path = confPath;
+            } else {
+                path = ensurePyToolDir(parentPath);
             }
         }
-    } else if (isDirExist(QString("%1/PyTool").arg(path))) {
-        path = QString("%1/PyTool").arg(path);
-    } else {
-        // 创建 PyTool 文件夹
-        QString pythonDir = QString("%1/PyTool").arg(path);
-        QDir().mkpath(pythonDir);
-
-        // 创建 utilities 子文件夹
-        QString utilitiesDir = QString("%1/utilities").arg(pythonDir);
-        QDir().mkpath(utilitiesDir);
-
-        // 在 PyTool 文件夹下创建示例文件
-        QFile file1(QString("%1/QuadPlane_example_01_DB.py").arg(pythonDir));
-        if (file1.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            file1.write(example_01.toUtf8());
-            file1.close();
-        }
-
-        QFile file2(QString("%1/QuadPlane_example_02_DB.py").arg(pythonDir));
-        if (file2.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            file2.write(example_02_1_of_3.toUtf8());
-            file2.write(example_02_2_of_3.toUtf8());
-            file2.write(example_02_3_of_3.toUtf8());
-            file2.close();
-        }
-
-        QFile file3(QString("%1/example_log_download.txt").arg(pythonDir));
-        if (file3.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            file3.write(QString("https://drive.google.com/drive/folders/1YHfcqXl9vxriioPVBlYudXmWCDvZKrsK?usp=sharing").toUtf8());
-            file3.close();
-        }
-
-        // 在 utilities 文件夹下创建工具文件
-        QFile parserFile(QString("%1/LogDBParser.py").arg(utilitiesDir));
-        if (parserFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            parserFile.write(lib_01.toUtf8());
-            parserFile.close();
-        }
-
-        QFile mathFile(QString("%1/MathCommon.py").arg(utilitiesDir));
-        if (mathFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            mathFile.write(lib_02.toUtf8());
-            mathFile.close();
-        }
-
-        QFile utilityFile(QString("%1/utilities.py").arg(utilitiesDir));
-        if (utilityFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            utilityFile.write(lib_03.toUtf8());
-            utilityFile.close();
-        }
-
-        QFile parserCSV(QString("%1/LogCSVParser.py").arg(utilitiesDir));
-        if (parserCSV.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            parserCSV.write(lib_04.toUtf8());
-            parserCSV.close();
-        }
-
-        QFile example_1csv(QString("%1/QuadPlane_example_01_CSV.py").arg(pythonDir));
-        if (example_1csv.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            example_1csv.write(example_03.toUtf8());
-            example_1csv.close();
-        }
-        path = pythonDir;  // 设置路径为新创建的 Python 文件夹
+    } else if (!path.isEmpty()) {
+        path = ensurePyToolDir(path);
     }
 
     QString scriptFile = _qfileDialogLoad->getOpenFileName(this
                                                            ,"open plot config"
                                                            ,path
                                                            ,"Config files(*.py)");
+    if (scriptFile.isEmpty()) {
+        return;
+    }
+
     QFileInfo fileInfo(scriptFile);
-
     QString suffix = fileInfo.suffix();
-    if (suffix.compare("py", Qt::CaseSensitive) == 0) {
-        QProcess *process = new QProcess(this);
-
+    if (suffix.compare("py", Qt::CaseInsensitive) == 0) {
         QString pythonPath = MainWindow::getMainWindow()->dialog()->get_python_path();
+        if (pythonPath.isEmpty()) {
+            QMessageBox::warning(this, tr("Python Path Not Configured"),
+                                 tr("Invalid or empty \"python_path\" in settings.json.\n"
+                                    "Please configure a valid Python executable path and try again."));
+            return;
+        }
+
         QString scriptPath = scriptFile;
 
         QString db_name = MainWindow::getMainWindow()->dialog()->get_db_name();
         if (db_name.length() == 0 && !MainWindow::getMainWindow()->dialog()->get_python_ingnore_db()) {
-            QFileInfo fileInfo(MainWindow::getMainWindow()->dialog()->get_logdir());
-            QString baseName = fileInfo.completeBaseName();
-            QString dirPath = fileInfo.absolutePath();
-            QString newExtension = "db";
-            db_name = QDir(dirPath).filePath(baseName + "." + newExtension);
+            QFileInfo logInfo(MainWindow::getMainWindow()->dialog()->get_logdir());
+            QString baseName = logInfo.completeBaseName();
+            QString dirPath = logInfo.absolutePath();
+            db_name = QDir(dirPath).filePath(baseName + ".db");
         }
 
         QFile dbFile(db_name);
@@ -142,78 +133,89 @@ void DialogPython::showFile()
             }
             db_name = APLDataCache::get_singleton()->get_export_dir();
             if (db_name.length() == 0) {
-                QFileInfo fileInfo(MainWindow::getMainWindow()->dialog()->get_logdir());
-                QString baseName = fileInfo.completeBaseName();
-                QString dirPath = fileInfo.absolutePath();
+                QFileInfo logInfo(MainWindow::getMainWindow()->dialog()->get_logdir());
+                QString baseName = logInfo.completeBaseName();
+                QString dirPath = logInfo.absolutePath();
                 db_name = QDir(dirPath).filePath(baseName + "_csv");
                 if (MainWindow::getMainWindow()->dialog()->get_csv_mode()){
                     db_name = dirPath;
                 }
             }
             if (!dir.exists(db_name)) {
-                QMessageBox::information(this,tr("Information"),QString("%1 does NOT exist! Please 'Export *.db' or 'Export *.csv' first.").arg(db_name));
+                QMessageBox::information(this, tr("Information"),
+                                         QString("%1 does NOT exist! Please 'Export *.db' or 'Export *.csv' first.").arg(db_name));
                 return;
             }
         }
 
+        QProcess *process = new QProcess(this);
+        process->setWorkingDirectory(fileInfo.absolutePath());
+        process->setProcessChannelMode(QProcess::SeparateChannels);
 
-        if (pythonPath.length() > 0) {
-            // 实时输出标准输出
-            connect(process, &QProcess::readyReadStandardOutput,
-                    this, [this, process]() {
-                        QByteArray data = process->readAllStandardOutput();
-                        if (!data.isEmpty()) {
-                            QString message(QString::fromUtf8(data));
-                            if (message.contains("Error:")){
-                                QMessageBox::information(this,tr("Information"),message);
-                            }
-                            qCDebug(DIALOGPYTHON_LOG) << "Output:" << message;
+        auto stderrBuffer = QSharedPointer<QString>::create();
+
+        // 实时输出标准输出
+        connect(process, &QProcess::readyReadStandardOutput,
+                this, [this, process]() {
+                    QByteArray data = process->readAllStandardOutput();
+                    if (!data.isEmpty()) {
+                        QString message(QString::fromUtf8(data));
+                        if (message.contains("Error:")) {
+                            QMessageBox::information(this, tr("Information"), message);
                         }
-                    });
+                        qCDebug(DIALOGPYTHON_LOG) << "Output:" << message;
+                    }
+                });
 
-            // 实时输出标准错误
-            connect(process, &QProcess::readyReadStandardError,
-                    this, [process]() {
-                        QByteArray data = process->readAllStandardError();
-                        if (!data.isEmpty()) {
-                            qCDebug(DIALOGPYTHON_LOG) << "Error:" << QString::fromUtf8(data);
-                        }
-                    });
+        // 实时输出标准错误并缓存用于退出报错提示
+        connect(process, &QProcess::readyReadStandardError,
+                this, [process, stderrBuffer]() {
+                    QByteArray data = process->readAllStandardError();
+                    if (!data.isEmpty()) {
+                        QString errText = QString::fromUtf8(data);
+                        stderrBuffer->append(errText);
+                        qCDebug(DIALOGPYTHON_LOG) << "Error:" << errText;
+                    }
+                });
 
-            // 进程结束时的清理
-            connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
-                    this, [process](int exitCode, QProcess::ExitStatus exitStatus) {
-                        Q_UNUSED(exitStatus);
-                        qCDebug(DIALOGPYTHON_LOG) << "Process finished with exit code:" << exitCode;
+        // 进程结束时的清理与错误反馈
+        connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+                this, [this, process, stderrBuffer](int exitCode, QProcess::ExitStatus exitStatus) {
+                    qCDebug(DIALOGPYTHON_LOG) << "Process finished with exit code:" << exitCode;
 
-                        // 读取可能剩余的输出
-                        QByteArray remainingOutput = process->readAllStandardOutput();
-                        QByteArray remainingError = process->readAllStandardError();
+                    QByteArray remainingOutput = process->readAllStandardOutput();
+                    QByteArray remainingError = process->readAllStandardError();
 
-                        if (!remainingOutput.isEmpty()) {
-                            qCDebug(DIALOGPYTHON_LOG) << "Final Output:" << QString::fromUtf8(remainingOutput);
-                        }
-                        if (!remainingError.isEmpty()) {
-                            qCDebug(DIALOGPYTHON_LOG) << "Final Error:" << QString::fromUtf8(remainingError);
-                        }
+                    if (!remainingOutput.isEmpty()) {
+                        qCDebug(DIALOGPYTHON_LOG) << "Final Output:" << QString::fromUtf8(remainingOutput);
+                    }
+                    if (!remainingError.isEmpty()) {
+                        QString errText = QString::fromUtf8(remainingError);
+                        stderrBuffer->append(errText);
+                        qCDebug(DIALOGPYTHON_LOG) << "Final Error:" << errText;
+                    }
 
-                        process->deleteLater();
-                    });
+                    if ((exitCode != 0 || exitStatus != QProcess::NormalExit) && !stderrBuffer->trimmed().isEmpty()) {
+                        QMessageBox::warning(this, tr("Python Script Error"),
+                                             tr("Script exited with code %1:\n\n%2")
+                                                 .arg(exitCode)
+                                                 .arg(stderrBuffer->trimmed().left(1500)));
+                    }
 
-            // 进程错误处理
-            connect(process, &QProcess::errorOccurred,
-                    this, [process](QProcess::ProcessError error) {
-                        qCDebug(DIALOGPYTHON_LOG) << "Process error:" << error;
-                        process->deleteLater();
-                    });
+                    process->deleteLater();
+                });
 
-            // 可选：设置进程通道模式以确保输出不被缓冲
-            process->setProcessChannelMode(QProcess::SeparateChannels);
+        // 进程启动错误处理
+        connect(process, &QProcess::errorOccurred,
+                this, [this, process](QProcess::ProcessError error) {
+                    qCDebug(DIALOGPYTHON_LOG) << "Process error:" << error;
+                    if (error == QProcess::FailedToStart) {
+                        QMessageBox::warning(this, tr("Python Process Error"),
+                                             tr("Failed to start Python process. Please verify python_path in settings.json."));
+                    }
+                    process->deleteLater();
+                });
 
-            // 启动进程
-            process->start(pythonPath, QStringList() << "-u" << scriptPath << db_name);
-        } else {
-            process->deleteLater();
-        }
+        process->start(pythonPath, QStringList() << "-u" << scriptPath << db_name);
     }
 }

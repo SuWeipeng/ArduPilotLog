@@ -9,6 +9,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QVariantMap>
 
 Q_DECLARE_LOGGING_CATEGORY(DIALOG_LOG)
 
@@ -51,6 +52,7 @@ public:
     QStringList got_csvFileNames() const { return _csvFilesMap.keys(); }
     QStringList got_csvFieldNames(const QString& fileName) const { return _csvFilesMap.value(fileName); }
     QStringList got_csvFieldData(const QString& fileName, const QString& fieldName) const;
+    QMap<QString, QStringList> got_csvMultipleFieldData(const QString& fileName, const QStringList& fieldNames) const;
     bool isDirExist(QString fullPath);
     void setTrimFrom(const quint64& v) { _trim_from = v; }
     void setTrimTo(const quint64& v) { _trim_to = v; }
@@ -59,6 +61,7 @@ public slots:
     void showFile();
     void saveFile();
     void saveAsDone();
+    void onCsvExported();
     void trim();
     void split(bool checked);
     void ignore_db(bool checked);
@@ -71,6 +74,7 @@ signals:
 
 private:
     void loadSettings();
+    void _updateSettingsJson(const QVariantMap &updates);
 
     APLRead     * _aplRead;
     QFileDialog * _qfiledialog;
@@ -78,7 +82,7 @@ private:
     SaveAsWorker* _worker;
     QString       _opendir;
     QString       _filter_file;
-    qint8         _filter_mode;
+    qint8         _filter_mode = -1;
     QStringList   _filter_include;
     QStringList   _filter_exclude;
     bool          _table_split = false;
@@ -87,8 +91,8 @@ private:
     QString       _logdir;
     QString       _db_name;
     QString       _python_path;
-    bool          _python_ingnore_db;
-    bool          _csv_mode;
+    bool          _python_ingnore_db = false;
+    bool          _csv_mode = false;
     QMap<QString, QStringList> _csvFilesMap;
 };
 

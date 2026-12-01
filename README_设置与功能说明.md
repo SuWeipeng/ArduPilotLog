@@ -40,7 +40,7 @@ ArduPilotLog 是一个 ArduPilot 飞行日志（`*.bin` / `*.csv`）绘图分析
 | `python_path` | string/null | `null` | **Python 解释器路径**，用于 "Load *.py" 运行分析脚本。加载时会检查该文件是否存在，不存在则清空并提示 "Invalid python_path."。 |
 | `python_ingnore_db` | bool | `false` | **Python 忽略 .db**（键名原文如此，对应 File 菜单复选框 "Python Ignore *.db"）。为 `true` 时，"Generate .py" 生成的是基于 `LogCSVParser` 的脚本（直接解析 CSV/日志），否则生成基于 `LogDBParser` 的脚本（读取已导出的 `.db`）。 |
 
-注意：`trim()` / `split()` / `ignore_db()` 是以**逐行文本替换**的方式把对应键写回 settings.json 的，因此手动编辑时请保持 `"键": 值` 的行格式。
+注意：`trim()` / `split()` / `ignore_db()` 通过 `QJsonDocument` 读写并更新对应键值，会保留其他配置项和标准缩进格式。
 
 ---
 

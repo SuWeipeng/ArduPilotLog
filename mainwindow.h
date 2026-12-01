@@ -46,6 +46,8 @@ public:
     void setParentCheckState(QTreeWidgetItem *item, int column);
     void set_conf(QStringList conf) { _conf = conf; }
     const QList<quint64>& get_x_us(void) { return _x_us; }
+    void setSplitActionVisible(bool visible);
+    void setIgnoreDBChecked(bool checked);
 
     QVector<QCPScatterStyle::ScatterShape> shapes[10];
     QVector<QColor>                        colors[10];
@@ -133,6 +135,8 @@ private:
 
     QMap<QString, APLDockWidget*>   _mapName2DockWidget;
     QMap<QString, QAction*>         _mapName2Action;
+    QAction*                        _splitAction;
+    QCheckBox*                      _ignoreDBCheckBox;
 
     void _buildCommonWidgets(void);
     void _showDockWidget(const QString &name, bool show);

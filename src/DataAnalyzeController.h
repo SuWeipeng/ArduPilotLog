@@ -194,81 +194,81 @@ public:
     // Row 1
     QStringList      tableList1             () { return _tableList1; }
     QStringList      fieldList1             () { return _fieldList[0]; }
-    QString          scale1                 () { return QString::number(_scale[0], 'f', 3); }
+    QString          scale1                 () { return QString::number(_scale[0], 'g', 6); }
     QString          offsetX1               () { return QString::number(_offsetX[0]); }
-    QString          offsetY1               () { return QString::number(_offsetY[0], 'f', 2); }
+    QString          offsetY1               () { return QString::number(_offsetY[0], 'g', 6); }
     bool             visible1               () { return _visible[0]; }
     QStringList      colorList1             () { return _available_colorList; }
     // Row 2
     QStringList      tableList2             () { return _tableList2; }
     QStringList      fieldList2             () { return _fieldList[1]; }
-    QString          scale2                 () { return QString::number(_scale[1], 'f', 3); }
+    QString          scale2                 () { return QString::number(_scale[1], 'g', 6); }
     QString          offsetX2               () { return QString::number(_offsetX[1]); }
-    QString          offsetY2               () { return QString::number(_offsetY[1], 'f', 2); }
+    QString          offsetY2               () { return QString::number(_offsetY[1], 'g', 6); }
     bool             visible2               () { return _visible[1]; }
     QStringList      colorList2             () { return _available_colorList; }
     // Row 3
     QStringList      tableList3             () { return _tableList3; }
     QStringList      fieldList3             () { return _fieldList[2]; }
-    QString          scale3                 () { return QString::number(_scale[2], 'f', 3); }
+    QString          scale3                 () { return QString::number(_scale[2], 'g', 6); }
     QString          offsetX3               () { return QString::number(_offsetX[2]); }
-    QString          offsetY3               () { return QString::number(_offsetY[2], 'f', 2); }
+    QString          offsetY3               () { return QString::number(_offsetY[2], 'g', 6); }
     bool             visible3               () { return _visible[2]; }
     QStringList      colorList3             () { return _available_colorList; }
     // Row 4
     QStringList      tableList4             () { return _tableList4; }
     QStringList      fieldList4             () { return _fieldList[3]; }
-    QString          scale4                 () { return QString::number(_scale[3], 'f', 3); }
+    QString          scale4                 () { return QString::number(_scale[3], 'g', 6); }
     QString          offsetX4               () { return QString::number(_offsetX[3]); }
-    QString          offsetY4               () { return QString::number(_offsetY[3], 'f', 2); }
+    QString          offsetY4               () { return QString::number(_offsetY[3], 'g', 6); }
     bool             visible4               () { return _visible[3]; }
     QStringList      colorList4             () { return _available_colorList; }
     // Row 5
     QStringList      tableList5             () { return _tableList5; }
     QStringList      fieldList5             () { return _fieldList[4]; }
-    QString          scale5                 () { return QString::number(_scale[4], 'f', 3); }
+    QString          scale5                 () { return QString::number(_scale[4], 'g', 6); }
     QString          offsetX5               () { return QString::number(_offsetX[4]); }
-    QString          offsetY5               () { return QString::number(_offsetY[4], 'f', 2); }
+    QString          offsetY5               () { return QString::number(_offsetY[4], 'g', 6); }
     bool             visible5               () { return _visible[4]; }
     QStringList      colorList5             () { return _available_colorList; }
     // Row 6
     QStringList      tableList6             () { return _tableList6; }
     QStringList      fieldList6             () { return _fieldList[5]; }
-    QString          scale6                 () { return QString::number(_scale[5], 'f', 3); }
+    QString          scale6                 () { return QString::number(_scale[5], 'g', 6); }
     QString          offsetX6               () { return QString::number(_offsetX[5]); }
-    QString          offsetY6               () { return QString::number(_offsetY[5], 'f', 2); }
+    QString          offsetY6               () { return QString::number(_offsetY[5], 'g', 6); }
     bool             visible6               () { return _visible[5]; }
     QStringList      colorList6             () { return _available_colorList; }
     // Row 7
     QStringList      tableList7             () { return _tableList7; }
     QStringList      fieldList7             () { return _fieldList[6]; }
-    QString          scale7                 () { return QString::number(_scale[6], 'f', 3); }
+    QString          scale7                 () { return QString::number(_scale[6], 'g', 6); }
     QString          offsetX7               () { return QString::number(_offsetX[6]); }
-    QString          offsetY7               () { return QString::number(_offsetY[6], 'f', 2); }
+    QString          offsetY7               () { return QString::number(_offsetY[6], 'g', 6); }
     bool             visible7               () { return _visible[6]; }
     QStringList      colorList7             () { return _available_colorList; }
     // Row 8
     QStringList      tableList8             () { return _tableList8; }
     QStringList      fieldList8             () { return _fieldList[7]; }
-    QString          scale8                 () { return QString::number(_scale[7], 'f', 3); }
+    QString          scale8                 () { return QString::number(_scale[7], 'g', 6); }
     QString          offsetX8               () { return QString::number(_offsetX[7]); }
-    QString          offsetY8               () { return QString::number(_offsetY[7], 'f', 2); }
+    QString          offsetY8               () { return QString::number(_offsetY[7], 'g', 6); }
     bool             visible8               () { return _visible[7]; }
     QStringList      colorList8             () { return _available_colorList; }
     // Row 9
     QStringList      tableList9             () { return _tableList9; }
     QStringList      fieldList9             () { return _fieldList[8]; }
-    QString          scale9                 () { return QString::number(_scale[8], 'f', 3); }
+    QString          scale9                 () { return QString::number(_scale[8], 'g', 6); }
     QString          offsetX9               () { return QString::number(_offsetX[8]); }
-    QString          offsetY9               () { return QString::number(_offsetY[8], 'f', 2); }
+    QString          offsetY9               () { return QString::number(_offsetY[8], 'g', 6); }
     bool             visible9               () { return _visible[8]; }
     QStringList      colorList9             () { return _available_colorList; }
     // Row 10
     QStringList      tableList10            () { return _tableList10; }
     QStringList      fieldList10            () { return _fieldList[9]; }
-    QString          scale10                () { return QString::number(_scale[9], 'f', 3); }
+    QString          scale10                () { return QString::number(_scale[9], 'g', 6); }
     QString          offsetX10              () { return QString::number(_offsetX[9]); }
-    QString          offsetY10              () { return QString::number(_offsetY[9], 'f', 2); }
+    QString          offsetY10              () { return QString::number(_offsetY[9], 'g', 6); }
     bool             visible10              () { return _visible[9]; }
     QStringList      colorList10            () { return _available_colorList; }
 
@@ -377,6 +377,20 @@ private:
     void                _lineStyle(int index, int i);
     void                _update_colorList();
     void                _update_hide_tables(QString table, uint8_t idx);
+    void                _emitVisibleChanged(int idx);
+    void                _emitScaleChanged(int idx);
+    void                _emitOffsetXChanged(int idx);
+    void                _emitOffsetYChanged(int idx);
+    void                _emitFieldListChanged(int idx);
+    void                _setFieldListRow(int idx, const QString& table);
+    void                _setFieldRow(int idx, const QString& field);
+    void                _setScaleRow(int idx, const QString& scale);
+    void                _setOffsetXRow(int idx, const QString& offset);
+    void                _setOffsetYRow(int idx, const QString& offset);
+    void                _setVisibleRow(int idx, bool visible);
+    void                _setLineStyleRow(int idx, int style);
+    void                _setLineColorRow(int idx, const QString& color);
+
     bool                _visible[MAX_LINE_NUM];
     QStringList         _tableList;
     QStringList         _tableList1;
@@ -393,9 +407,9 @@ private:
     QStringList         _colorList;
     QStringList         _available_colorList;
     QStringList         _fieldList[MAX_LINE_NUM];
-    float               _scale[MAX_LINE_NUM];
+    double              _scale[MAX_LINE_NUM];
     int                 _offsetX[MAX_LINE_NUM];
-    float               _offsetY[MAX_LINE_NUM];
+    double              _offsetY[MAX_LINE_NUM];
     int                 _style[MAX_LINE_NUM];
     int                 _color[MAX_LINE_NUM];
 
@@ -404,7 +418,8 @@ public:
     QString                                fields[MAX_LINE_NUM];
 
 public slots:
-    Q_INVOKABLE void init ();
+    Q_INVOKABLE void init    ();
+    Q_INVOKABLE void hideAll ();
 };
 
 #endif // DATAANALYZECONTROLLER_H

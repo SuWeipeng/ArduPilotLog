@@ -1,5 +1,6 @@
 #include "PythonExporter.h"
 #include <QDebug>
+#include <QDir>
 
 PythonExporter* PythonExporter::_singleton;
 
@@ -76,7 +77,7 @@ QString PythonExporter::generatePythonCode()
     stream << "if len(sys.argv) > 1:\n";
     stream << "    db_name = sys.argv[1]\n";
     stream << "else:\n";
-    stream << "    db_name = \"" << m_databaseName << "\"\n\n";
+    stream << "    db_name = r\"" << QDir::fromNativeSeparators(m_databaseName) << "\"\n\n";
 
     // 路径处理
     stream << "# Cross-platform path handling\n";

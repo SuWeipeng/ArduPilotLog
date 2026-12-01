@@ -8,6 +8,7 @@
 #include <QMenu>
 #include <QWidgetAction>
 #include <QCheckBox>
+#include <QSignalBlocker>
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
 #include "src/APLRead.h"
@@ -51,6 +52,8 @@ MainWindow::MainWindow(QWidget *parent)
     , _plotConf(false)
     , _action_bold(0x1<<0)
     , _color_idx(-1)
+    , _splitAction(nullptr)
+    , _ignoreDBCheckBox(nullptr)
 {
     qmlRegisterType<DataAnalyzeController>("ArduPilotLog.Controllers", 1, 0, "DataAnalyzeController");
 
@@ -112,10 +115,12 @@ MainWindow::MainWindow(QWidget *parent)
     _mTracerText->setPadding(QMargins(5, 5, 5, 5));
     _mTracerText->setVisible(false); // 初始时不可见
 
-    // 设置文本位置：锚定在图表区域的顶部中心
-    _mTracerText->position->setType(QCPItemPosition::ptAxisRectRatio);
-    _mTracerText->position->setCoords(0.5, 0.05); // x=0.5 (中心), y=0.05 (靠近顶部)
-    _mTracerText->setTextAlignment(Qt::AlignTop | Qt::AlignHCenter);
+    // 设置文本位置：X 跟随绘图坐标，Y 固定在图表区域顶部（不受 Y 轴正负范围影响）
+    _mTracerText->position->setTypeX(QCPItemPosition::ptPlotCoords);
+    _mTracerText->position->setTypeY(QCPItemPosition::ptAxisRectRatio);
+    _mTracerText->position->setCoords(0.0, 0.04);
+    _mTracerText->setPositionAlignment(Qt::AlignTop | Qt::AlignHCenter);
+    _mTracerText->setTextAlignment(Qt::AlignCenter);
     _mTracerText->setFont(QFont(font().family(), 10));
 
     // 3. 连接 mouseMove 信号到我们的槽函数
@@ -145,6 +150,7 @@ MainWindow::MainWindow(QWidget *parent)
     QAction *splitAction = new QAction("Split Table", this);
     splitAction->setCheckable(true);
     splitAction->setChecked(table_split);
+    _splitAction = splitAction;
 
     // 2将这个 action 添加到 "Tools" 菜单
     _ui.menuTools->addAction(splitAction);
@@ -160,6 +166,7 @@ MainWindow::MainWindow(QWidget *parent)
     QCheckBox *ignoreDBCheckBox = new QCheckBox("Python Ignore *.db", this);
     ignoreDBCheckBox->setStyleSheet("QCheckBox { padding-left: 15px; }");
     ignoreDBCheckBox->setChecked(python_ingnore_db);
+    _ignoreDBCheckBox = ignoreDBCheckBox;
 
     // 2. 创建一个 QWidgetAction，它将作为 QCheckBox 的容器
     QWidgetAction *actionPythonIgnoreDB = new QWidgetAction(this);
@@ -191,8 +198,6 @@ MainWindow::MainWindow(QWidget *parent)
         colors[i] << QColor(205, 149, 12);  // Gold
     }
 
-    connect(_ui.actionOpenArduPilotLog,  &QAction::triggered, _ui.treeWidget, &QTreeWidget::clear);
-    connect(_ui.actionOpenArduPilotLog,  &QAction::triggered, this, &MainWindow::clearGraph);
     connect(_ui.actionOpenArduPilotLog,  &QAction::triggered, _dialog, &Dialog::showFile);
     connect(_ui.actionLoad,  &QAction::triggered, _dialog_load, &DialogLoad::showFile);
     connect(_ui.actionLoadPy,  &QAction::triggered, _dialog_python, &DialogPython::showFile);
@@ -295,31 +300,62 @@ bool MainWindow::_createInnerDockWidget(const QString& widgetName)
     return widget != NULL;
 }
 
+void MainWindow::setSplitActionVisible(bool visible)
+{
+    if (_splitAction) {
+        _splitAction->setVisible(visible);
+    }
+}
+
+void MainWindow::setIgnoreDBChecked(bool checked)
+{
+    if (_ignoreDBCheckBox) {
+        QSignalBlocker blocker(_ignoreDBCheckBox);
+        _ignoreDBCheckBox->setChecked(checked);
+    }
+}
+
 void MainWindow::_fileOpenedTrigger()
 {
+    x_unit = 0;
+
     if (_dialog->get_csv_mode()) {
         QStringList csvNames = _dialog->got_csvFileNames();
         QTreeWidgetItem* groupItem;
+        bool time_catched = false;
 
         _groupName.clear();
 
-        for(const auto& fileName: csvNames){
+        for (const auto& fileName : csvNames) {
             QFileInfo fileInfo(fileName);
-            QString table_name = fileInfo.baseName();
+            QString table_name = fileInfo.completeBaseName();
             _groupName << QString("%1").arg(table_name);
             groupItem = new QTreeWidgetItem(_ui.treeWidget, QStringList(table_name));
 
             // 获取CSV字段名列表
             QStringList fieldNames = _dialog->got_csvFieldNames(fileName);
+            if (!time_catched && !fieldNames.isEmpty()) {
+                time_catched = true;
+                if (fieldNames.first().compare("TimeMS", Qt::CaseInsensitive) == 0) {
+                    x_unit = 1;
+                }
+            }
 
             // 为每个字段名创建一个子节点
-            for(const QString& fieldName : fieldNames) {
+            for (const QString& fieldName : fieldNames) {
                 QTreeWidgetItem *item = new QTreeWidgetItem(groupItem, QStringList(fieldName));
                 item->setCheckState(0, Qt::Unchecked);
                 groupItem->addChild(item);
             }
         }
 
+        requestTableList();
+
+        QMap<QString, QStringList> data;
+        for (int i = 0; i < _groupName.size(); ++i) {
+            data.insert(_groupName.at(i), getFieldList(_groupName.at(i)));
+        }
+        emit dataReady(data);
         return;
     }
     QTreeWidgetItem* groupItem;
@@ -459,7 +495,7 @@ void MainWindow::_removeGraph(QTreeWidgetItem *item, int column)
     QCustomPlot*       customPlot = MainWindow::getMainWindow()->ui().customPlot;
     int                index;
 
-    if(NULL==parent) return;
+    if (NULL == parent) return;
 
     /* 与 _plotGraph 一致：分组时真实表名 = 基名 + 实例号 */
     QTreeWidgetItem* grandparent = parent->parent();
@@ -471,34 +507,24 @@ void MainWindow::_removeGraph(QTreeWidgetItem *item, int column)
 
     QString remove_target = QString("%1.%2").arg(_table, _field);
 
-    QStringList alreadyPloted;
-    if(_alreadyPloted.contains(remove_target)){
-        _alreadyPloted.removeOne(remove_target);
-        alreadyPloted = _alreadyPloted;
-        clear_alreadyPloted();
-
-        if(alreadyPloted.length() == 0){
-            _ui.customPlot->legend->setVisible(false);
-        }
-    } else {
+    if (!_alreadyPloted.contains(remove_target)) {
         return;
     }
 
-    _ui.customPlot->clearGraphs();
+    _alreadyPloted.removeOne(remove_target);
 
-    for(int i=0; i<alreadyPloted.length(); i++){
-        QStringList list = alreadyPloted.at(i).split(".");
-        _table = list[0];
-        _field = list[1];
-        plotGraph(_table,
-                  _field,
-                  0,
-                  0,
-                  1,
-                  0,
-                  0,
-                  0,
-                  true);
+    // 精准移除目标曲线，不清空重绘其余曲线，保留其他曲线颜色与当前缩放视角
+    for (int i = customPlot->graphCount() - 1; i >= 0; --i) {
+        QCPGraph* g = customPlot->graph(i);
+        if (g && g->name() == remove_target) {
+            customPlot->removeGraph(g);
+            break;
+        }
+    }
+
+    if (_alreadyPloted.isEmpty() || customPlot->graphCount() == 0) {
+        clear_alreadyPloted();
+        customPlot->legend->setVisible(false);
     }
 
     customPlot->replot();
@@ -751,70 +777,95 @@ MainWindow::plotGraph(QString tables,
         plot_target = QString("const: %1").arg(_constant_value);
     }
 
-    if(!_alreadyPloted.contains(plot_target))
+    if (!_alreadyPloted.contains(plot_target)) {
         _alreadyPloted << plot_target;
-    else
+    } else {
+        _is_constant = false;
         return;
+    }
 
-    if(visible || from){
+    if (visible || from) {
+        const bool hadGraphsBefore = (customPlot->graphCount() > 0);
         if (from) {
             _color_idx++;
         }
-        qCDebug(MAIN_WINDOW_LOG) << "from: "<<from<<"target: "<<plot_target;
-        customPlot->addGraph();
-        int length = APLDataCache::get_singleton()->getLen(tables, fields);
-        QString csvFileName;
-        if(_dialog->get_csv_mode()) {
-            csvFileName = _dialog->got_csvFileNames()[_groupName.indexOf(tables)];
-            length = _dialog->got_csvFieldData(csvFileName, _dialog->got_csvFieldNames(csvFileName)[0]).length();
-        }
-        QVector<double> x_us(length), y(length);
+        qCDebug(MAIN_WINDOW_LOG) << "from: " << from << "target: " << plot_target;
 
-        if(_dialog->get_csv_mode()) {
-            QStringList stringList = _dialog->got_csvFieldData(csvFileName, _dialog->got_csvFieldNames(csvFileName)[0]);
-            double data;
+        int length = 0;
+        QVector<double> x_us, y;
 
-            getXSuccess = true;
-            x_us.clear();
-            for (const auto& str : stringList) {
-                data = str.toDouble();
+        if (_dialog->get_csv_mode()) {
+            const int tableIdx = _groupName.indexOf(tables);
+            const QStringList csvFileNames = _dialog->got_csvFileNames();
+            if (tableIdx < 0 || tableIdx >= csvFileNames.size()) {
+                _alreadyPloted.removeOne(plot_target);
+                _is_constant = false;
+                return;
+            }
+            const QString csvFileName = csvFileNames[tableIdx];
+            const QStringList csvHeaders = _dialog->got_csvFieldNames(csvFileName);
+            if (csvHeaders.isEmpty()) {
+                _alreadyPloted.removeOne(plot_target);
+                _is_constant = false;
+                return;
+            }
+            const QString xField = csvHeaders.first();
+            QStringList reqFields;
+            reqFields << xField;
+            if (!_is_constant && fields != xField) {
+                reqFields << fields;
+            }
+            const QMap<QString, QStringList> cols = _dialog->got_csvMultipleFieldData(csvFileName, reqFields);
+            const QStringList xStrList = cols.value(xField);
+            length = xStrList.size();
+            x_us.reserve(length);
+            for (const auto& str : xStrList) {
+                double data = str.toDouble();
                 _processData(data, offsetX);
                 x_us << data;
             }
+            getXSuccess = (length > 0);
 
-            stringList = _dialog->got_csvFieldData(csvFileName, fields);
-            getYSuccess = true;
-            y.clear();
-            for (const auto& str : stringList) {
-                data = str.toDouble();
-                _processData(data, offsetY, scale);
-                y << data;
+            if (_is_constant) {
+                y.fill(_constant_value, length);
+                getYSuccess = (length > 0);
+            } else {
+                const QStringList yStrList = cols.value(fields);
+                y.reserve(yStrList.size());
+                for (const auto& str : yStrList) {
+                    double data = str.toDouble();
+                    _processData(data, offsetY, scale);
+                    y << data;
+                }
+                getYSuccess = (y.size() == length && length > 0);
             }
         } else {
+            length = APLDataCache::get_singleton()->getLen(tables, fields);
+            x_us.resize(length);
+            y.resize(length);
             getXSuccess = APLDataCache::get_singleton()->getData(tables, x_unit == 1 ? QString("TimeMS") : QString("TimeUS"), length, x_us, offsetX);
-            getYSuccess = APLDataCache::get_singleton()->getData(tables, fields, length, y, offsetY, scale);
+            if (_is_constant) {
+                y.fill(_constant_value, length);
+                getYSuccess = (length > 0);
+            } else {
+                getYSuccess = APLDataCache::get_singleton()->getData(tables, fields, length, y, offsetY, scale);
+            }
         }
 
-        if(_is_constant){
-            QVector<double> constant(length, _constant_value);
-            y.swap(constant);
-            _is_constant = false;
-        }
+        _is_constant = false;
 
-        if(getXSuccess && getYSuccess){
+        customPlot->addGraph();
+        if (getXSuccess && getYSuccess) {
             QVector<double> x_seconds(length);
+            const double divisor = (x_unit == 1) ? 1000.0 : 1000000.0;
             for (int i = 0; i < length; ++i) {
-                if (x_unit == 1) {
-                    x_seconds[i] = x_us[i] / 1000.0;
-                } else {
-                    x_seconds[i] = x_us[i] / 1000000.0;
-                }
+                x_seconds[i] = x_us[i] / divisor;
             }
             customPlot->graph()->setData(x_seconds, y);
         } else {
-            if(!getXSuccess)
+            if (!getXSuccess)
                 qCDebug(MAIN_WINDOW_LOG) << "getData X Error";
-            if(!getYSuccess)
+            if (!getYSuccess)
                 qCDebug(MAIN_WINDOW_LOG) << "getData Y Error";
         }
 
@@ -825,34 +876,31 @@ MainWindow::plotGraph(QString tables,
 
         _lineStyle(linestyle, color, from);
 
-        // === 修改开始: 动态时间刻度格式化 ===
-
-        // 1. 确保 x 轴的 Ticker 是 QCPAxisTickerTime 类型
-        //    我们每次都创建一个新的，以确保类型正确
+        // === 动态时间刻度格式化 ===
         QSharedPointer<QCPAxisTickerTime> timeTicker(new QCPAxisTickerTime);
         customPlot->xAxis->setTicker(timeTicker);
 
-        // 2. 重新计算所有坐标轴的范围
-        customPlot->rescaleAxes();
+        // 仅在首次绘图、.conf 加载或 DataAnalyze 重绘时全轴复位；
+        // 点选叠绘已有图线时保持用户当前的 X 缩放窗口，仅自适应 Y 轴
+        if (!hadGraphsBefore || _conf_plot || !from) {
+            customPlot->rescaleAxes();
+        } else {
+            customPlot->yAxis->rescale();
+        }
 
-        // 3. 获取 x 轴范围并决定时间格式
         QCPRange xRange = customPlot->xAxis->range();
         double durationInSeconds = xRange.upper - xRange.lower;
         const double secondsInHour = 3600.0;
 
         if (durationInSeconds < secondsInHour) {
-            // 如果总时长小于1小时，使用 "分钟:秒" 格式
             timeTicker->setTimeFormat("%m:%s.%z");
             customPlot->xAxis->setLabel("Time (Min:S.MS)");
         } else {
-            // 如果总时长大于等于1小时，使用 "小时:分钟:秒" 格式
             timeTicker->setTimeFormat("%h:%m:%s.%z");
             customPlot->xAxis->setLabel("Time (H:Min:S.MS)");
         }
 
         customPlot->yAxis->setLabel("y");
-
-        // === 修改结束 ===
 
         customPlot->setInteractions(QCP::iRangeDrag | QCP::iRangeZoom | QCP::iSelectPlottables);
     }
@@ -863,10 +911,10 @@ MainWindow::_lineStyle(int index, int i, bool from){
     QCustomPlot* customPlot = MainWindow::getMainWindow()->ui().customPlot;
     QPen pen;
 
-    if(from && !_conf_plot){
+    if (from && !_conf_plot) {
         static QStringList predefinedColors = {"Red","Green","Blue","Magenta","LawnGreen","Pink","DeepSkyBlue","Orange","DarkCyan","Gold"};
 
-        if (_color_idx < 10) {
+        if (_color_idx >= 0 && _color_idx < predefinedColors.size()) {
             pen.setColor(QColor(predefinedColors[_color_idx]));
         } else {
             int  R = QRandomGenerator::global()->bounded(255);
@@ -876,6 +924,9 @@ MainWindow::_lineStyle(int index, int i, bool from){
         }
         _replot = true;
     } else {
+        if (i < 0 || i >= colors[0].size()) {
+            i = 0;
+        }
         pen.setColor(colors[0].at(i));
         _replot = false;
     }
@@ -938,18 +989,16 @@ MainWindow::_findTable(QString table)
 bool
 MainWindow::_findField(QString table, QString field)
 {
-    if(_is_constant) return true;
+    if (_is_constant) return true;
 
     int ItemCount = APLDataCache::get_singleton()->getItemCount(table);
-    for (int j = 1; j <= ItemCount; j++)
-    {
-        if(APLDataCache::get_singleton()->getItemName(table, j).compare(field) == 0){
-//            qCDebug(MAIN_WINDOW_LOG) << "find field";
+    for (int j = 0; j < ItemCount; j++) {
+        if (APLDataCache::get_singleton()->getItemName(table, j).compare(field) == 0) {
             return true;
         }
     }
 
-    qCDebug(MAIN_WINDOW_LOG) << "can not find field";
+    qCDebug(MAIN_WINDOW_LOG) << "can not find field" << table << field;
     return false;
 }
 
@@ -979,17 +1028,19 @@ void MainWindow::_onMouseMove(QMouseEvent *event)
         // 1. 将鼠标的像素位置转换为 x 轴的坐标值 (单位：秒)
         double x_coord = customPlot->xAxis->pixelToCoord(event->pos().x());
 
-        // 2. 更新竖线的位置
-        _mTracerLine->point1->setCoords(x_coord, customPlot->yAxis->range().lower);
-        _mTracerLine->point2->setCoords(x_coord, customPlot->yAxis->range().upper);
+        // 2. 更新竖线位置（QCPItemStraightLine 为无限直线，用 (x,0)-(x,1) 始终贯通当前 Y 轴视口）
+        _mTracerLine->point1->setCoords(x_coord, 0.0);
+        _mTracerLine->point2->setCoords(x_coord, 1.0);
         _mTracerLine->setVisible(true);
 
-        // 3. 将秒转换为微秒用于显示
-        double x_us = x_coord * 1000000.0;
+        // 3. 按当前日志时间单位（TimeUS / TimeMS）换算原始时间值
+        const double factor = (x_unit == 1) ? 1000.0 : 1000000.0;
+        const QString unitStr = (x_unit == 1) ? QStringLiteral(" ms") : QStringLiteral(" us");
+        double x_raw = x_coord * factor;
 
-        // 4. 更新文本标签的内容和位置
-        _mTracerText->setText(QString::number(x_us, 'f', 0) + " us");
-        _mTracerText->position->setCoords(x_coord, customPlot->yAxis->range().upper * 0.9); // 文字位置跟随红线
+        // 4. 更新文本标签内容和位置（X 为数据坐标，Y 固定在图表顶部比例 0.04）
+        _mTracerText->setText(QString::number(x_raw, 'f', 0) + unitStr);
+        _mTracerText->position->setCoords(x_coord, 0.04);
         _mTracerText->setVisible(true);
 
         // 5. 重新绘制图表以显示更新
@@ -1017,21 +1068,26 @@ void MainWindow::_onMousePress(QMouseEvent *event)
 
     if (customPlot->axisRect()->rect().contains(event->pos()))
     {
+        const double factor = (x_unit == 1) ? 1000.0 : 1000000.0;
+        const QString unitStr = (x_unit == 1) ? QStringLiteral(" ms") : QStringLiteral(" us");
         double x_coord = customPlot->xAxis->pixelToCoord(event->pos().x());
-        double x_us = x_coord * 1000000.0;
+        double x_raw = x_coord * factor;
+        quint64 x_raw_u64 = static_cast<quint64>(qMax<qint64>(0, qRound64(x_raw)));
 
-        // 创建固定的竖线 - 设置为虚线样式
+        // 创建固定的竖线（无限直线，Y 轴缩放平移时始终贯通视口）
         QCPItemStraightLine* fixedLine = new QCPItemStraightLine(customPlot);
-        fixedLine->point1->setCoords(x_coord, customPlot->yAxis->range().lower);
-        fixedLine->point2->setCoords(x_coord, customPlot->yAxis->range().upper);
-
-        // 关键修改：设置为红色虚线，与跟踪线保持一致
+        fixedLine->point1->setCoords(x_coord, 0.0);
+        fixedLine->point2->setCoords(x_coord, 1.0);
         fixedLine->setPen(QPen(Qt::red, 1, Qt::DashLine));
 
-        // 其余代码保持不变...
+        // 固定文本标签：X 为绘图坐标，Y 为轴区比例 0.11（位于动态游标下方，不受负 Y 轴影响）
         QCPItemText* fixedText = new QCPItemText(customPlot);
-        fixedText->position->setCoords(x_coord, customPlot->yAxis->range().upper * 0.9);
-        fixedText->setText(QString::number(x_us, 'f', 0) + " us");
+        fixedText->setLayer("overlay");
+        fixedText->position->setTypeX(QCPItemPosition::ptPlotCoords);
+        fixedText->position->setTypeY(QCPItemPosition::ptAxisRectRatio);
+        fixedText->position->setCoords(x_coord, 0.11);
+        fixedText->setPositionAlignment(Qt::AlignTop | Qt::AlignHCenter);
+        fixedText->setText(QString::number(x_raw_u64) + unitStr);
         fixedText->setFont(QFont("Arial", 10));
         fixedText->setColor(Qt::red);
         fixedText->setPadding(QMargins(5, 5, 5, 5));
@@ -1039,7 +1095,7 @@ void MainWindow::_onMousePress(QMouseEvent *event)
 
         _mFixedLines.append(fixedLine);
         _mFixedTexts.append(fixedText);
-        _x_us.append(qRound64(x_us));
+        _x_us.append(x_raw_u64);
 
         if (_mFixedLines.length() > 2) {
             customPlot->removeItem(_mFixedLines.front());
@@ -1051,12 +1107,20 @@ void MainWindow::_onMousePress(QMouseEvent *event)
         if (_mFixedLines.length() == 2) {
             quint8 minIdx = 0;
             quint8 maxIdx = 1;
-            if(_x_us.first() > _x_us.last()) {
+            if (_x_us.first() > _x_us.last()) {
                 minIdx = 1;
                 maxIdx = 0;
             }
             _dialog->setTrimFrom(_x_us.at(minIdx));
             _dialog->setTrimTo(_x_us.at(maxIdx));
+
+            // 两条标线齐备时，在第 2 条标线顺带显示时间差 Δt
+            double dt_sec = static_cast<double>(_x_us.at(maxIdx) - _x_us.at(minIdx)) / factor;
+            _mFixedTexts.first()->setText(QString::number(_x_us.first()) + unitStr);
+            _mFixedTexts.last()->setText(QString("%1%2 (Δt: %3 s)")
+                                             .arg(QString::number(_x_us.last()))
+                                             .arg(unitStr)
+                                             .arg(QString::number(dt_sec, 'f', 3)));
         }
 
         customPlot->replot();
@@ -1170,18 +1234,10 @@ void MainWindow::_generatePyDB(bool checked)
         path = MainWindow::getMainWindow()->dialog()->get_logdir();
         QDir currentDir(path);
         if (currentDir.cdUp() && currentDir.cdUp()) { // 切换到上 2 级目录
-            QString parentPath = currentDir.absolutePath();
-            QString confPath = QString("%1/PyTool").arg(parentPath);
-            if (isDirExist(confPath)) {
-                path = confPath;
-            }
+            path = _dialog_python->ensurePyToolDir(currentDir.absolutePath());
         }
-    } else if (isDirExist(QString("%1/PyTool").arg(path))) {
-        path = QString("%1/PyTool").arg(path);
-    } else {
-        // 创建 PyTool 文件夹
-        QString pythonDir = QString("%1/PyTool").arg(path);
-        QDir().mkpath(pythonDir);
+    } else if (!path.isEmpty()) {
+        path = _dialog_python->ensurePyToolDir(path);
     }
     _genPyDB->clear();
     /* clear() 会把 m_databaseName 一并清空（f2a58c1 把 clear 挪到了生成之前），
@@ -1191,23 +1247,11 @@ void MainWindow::_generatePyDB(bool checked)
     for (const auto& dataField : dataFields) {
         _genPyDB->addDataField(dataField.first, dataField.second);
     }
-    _genPyDB->exportToPython(path+"/generated_for_db.py");
+    _genPyDB->exportToPython(path + "/generated_for_db.py");
     clearGraph();
 
     _dialog->ignore_db(false);
-    _dialog->loadSettings();
-
-    // 获取 QWidgetAction
-    QWidgetAction *actionPythonIgnoreDB = qobject_cast<QWidgetAction*>(
-        _ui.menuFile->actions().at(7));
-
-    if (actionPythonIgnoreDB) {
-        // 获取内部的 QCheckBox
-        QCheckBox *checkBox = qobject_cast<QCheckBox*>(actionPythonIgnoreDB->defaultWidget());
-        if (checkBox) {
-            checkBox->setChecked(_dialog->get_python_ingnore_db());
-        }
-    }
+    setIgnoreDBChecked(_dialog->get_python_ingnore_db());
 }
 
 void MainWindow::_generatePyCSV(bool checked)
@@ -1216,7 +1260,6 @@ void MainWindow::_generatePyCSV(bool checked)
     QString db_name = APLDataCache::get_singleton()->get_export_dir();
     if (db_name.length() == 0 || _dialog->get_csv_mode()) {
         QFileInfo fileInfo(_dialog->get_logdir());
-        QString baseName = fileInfo.completeBaseName();
         QString dirPath = fileInfo.absolutePath();
         db_name = dirPath;
     }
@@ -1227,18 +1270,10 @@ void MainWindow::_generatePyCSV(bool checked)
         path = MainWindow::getMainWindow()->dialog()->get_logdir();
         QDir currentDir(path);
         if (currentDir.cdUp() && currentDir.cdUp()) { // 切换到上 2 级目录
-            QString parentPath = currentDir.absolutePath();
-            QString confPath = QString("%1/PyTool").arg(parentPath);
-            if (isDirExist(confPath)) {
-                path = confPath;
-            }
+            path = _dialog_python->ensurePyToolDir(currentDir.absolutePath());
         }
-    } else if (isDirExist(QString("%1/PyTool").arg(path))) {
-        path = QString("%1/PyTool").arg(path);
-    } else {
-        // 创建 PyTool 文件夹
-        QString pythonDir = QString("%1/PyTool").arg(path);
-        QDir().mkpath(pythonDir);
+    } else if (!path.isEmpty()) {
+        path = _dialog_python->ensurePyToolDir(path);
     }
     _genPyCSV->clear();
     /* 与 _generatePyDB 同理：clear() 会清掉文件夹名，必须在 clear 之后再设置 */
@@ -1247,154 +1282,105 @@ void MainWindow::_generatePyCSV(bool checked)
     for (const auto& dataField : dataFields) {
         _genPyCSV->addDataField(dataField.first, dataField.second);
     }
-    _genPyCSV->exportToPython(path+"/generated_for_csv.py");
+    _genPyCSV->exportToPython(path + "/generated_for_csv.py");
     clearGraph();
 
     _dialog->ignore_db(true);
-    _dialog->loadSettings();
-
-    // 获取 QWidgetAction
-    QWidgetAction *actionPythonIgnoreDB = qobject_cast<QWidgetAction*>(
-        _ui.menuFile->actions().at(7));
-
-    if (actionPythonIgnoreDB) {
-        // 获取内部的 QCheckBox
-        QCheckBox *checkBox = qobject_cast<QCheckBox*>(actionPythonIgnoreDB->defaultWidget());
-        if (checkBox) {
-            checkBox->setChecked(_dialog->get_python_ingnore_db());
-        }
-    }
+    setIgnoreDBChecked(_dialog->get_python_ingnore_db());
 }
 
 void
 MainWindow::plotConf(QStringList conf)
 {
-    QString table;
-    QString field;
-    QString style;
-    QString color;
-    QString scale("1");
-    QString offsetX("0");
-    QString offsetY("0");
-
     clearGraphNotTree();
     _plotConf = true;
 
-    for(int i=0; i<conf.length(); i++){
-        QString str(conf.at(i));
-        QRegularExpression reg_1("[A-Za-z0-9]+\\.[A-Za-z0-9]+\\.\\d\\.\\d");
-        QRegularExpression reg_2("[A-Za-z0-9]+\\.[A-Za-z0-9]+\\.\\d\\.\\d\\(\\-?\\d+\\.?\\d*\\s*\\,\\s*\\-?\\d+\\.?\\d*\\s*\\,\\s*\\-?\\d+\\.?\\d*\\)");
-        QRegularExpression reg_3("\\<\\s*[A-Za-z0-9]*\\s*\\>\\s*[A-Za-Z0-9]+\\:\\-?\\d+\\.?\\d*\\s+\\d\\.\\d");
-        QRegularExpressionValidator validator_1(reg_1,0);
-        QRegularExpressionValidator validator_2(reg_2,0);
-        QRegularExpressionValidator validator_3(reg_3,0);
+    static const QRegularExpression reg_1("^[A-Za-z0-9_]+\\.[A-Za-z0-9_]+\\.\\d\\.\\d$");
+    static const QRegularExpression reg_2("^[A-Za-z0-9_]+\\.[A-Za-z0-9_]+\\.\\d\\.\\d\\(\\s*\\-?\\d+\\.?\\d*(?:[eE][+-]?\\d+)?\\s*,\\s*\\-?\\d+\\.?\\d*(?:[eE][+-]?\\d+)?\\s*,\\s*\\-?\\d+\\.?\\d*(?:[eE][+-]?\\d+)?\\s*\\)$");
+    static const QRegularExpression reg_3("^\\<\\s*[A-Za-z0-9_]*\\s*\\>\\s*[A-Za-z0-9_]+\\:\\-?\\d+\\.?\\d*(?:[eE][+-]?\\d+)?\\s+\\d\\.\\d$");
+
+    for (int i = 0; i < conf.length(); i++) {
+        // 每行独立初始化，防止上一行的 scale/offset/table/field 串味到下一行
+        QString table;
+        QString field;
+        QString style("0");
+        QString color("0");
+        QString scale("1");
+        QString offsetX("0");
+        QString offsetY("0");
         bool check_ok = false;
 
-        int pos = 0;
-
-        if(reg_1.isValid() && !check_ok){
-            switch(validator_1.validate(str,pos)){
-            case QValidator::Invalid:
-                qCDebug(MAIN_WINDOW_LOG)<<"reg_1 QValidator::Invalid";
-                break;
-            case QValidator::Intermediate:{
-                qCDebug(MAIN_WINDOW_LOG)<<"reg_1 QValidator::Intermediate";
-                QStringList list = str.split(".");
-                table = list[0];
-                field = list[1];
-                if(str.count(".")==1){
-                    str.append(".0.0");
-                }
-                break;
-            }
-            case QValidator::Acceptable:{
-                QStringList list = str.split(".");
-                table = list[0];
-                field = list[1];
-                style = list[2];
-                color = list[3];
-
-                check_ok = true;
-
-                break;
-            }
-            }
+        QString str = conf.at(i).trimmed();
+        if (str.isEmpty()) {
+            continue;
         }
 
-        if(reg_2.isValid() && !check_ok){
-            switch(validator_2.validate(str,pos)){
-            case QValidator::Invalid:
-                qCDebug(MAIN_WINDOW_LOG)<<"reg_2 QValidator::Invalid";
-                break;
-            case QValidator::Intermediate:
-                qCDebug(MAIN_WINDOW_LOG)<<"reg_2 QValidator::Intermediate";
-                break;
-            case QValidator::Acceptable:{
-                QString table_filed_style_color(str.left(str.indexOf("(")));
-                QStringList list_1 = table_filed_style_color.split(".");
-                table = list_1[0];
-                field = list_1[1];
-                style = list_1[2];
-                color = list_1[3];
+        if (reg_1.match(str).hasMatch()) {
+            QStringList list = str.split(".");
+            table = list[0];
+            field = list[1];
+            style = list[2];
+            color = list[3];
+            check_ok = true;
+        } else if (reg_2.match(str).hasMatch()) {
+            QString table_filed_style_color(str.left(str.indexOf("(")));
+            QStringList list_1 = table_filed_style_color.split(".");
+            table = list_1[0];
+            field = list_1[1];
+            style = list_1[2];
+            color = list_1[3];
 
-                QString scale_offsetX_offsetY(str.mid(str.indexOf("(")+1, str.indexOf(")")-str.indexOf("(")-1).remove(QRegularExpression("\\s")));
-                QStringList list = scale_offsetX_offsetY.split(",");
-                scale   = list[0];
-                offsetX = list[1];
-                offsetY = list[2];
-
-                check_ok = true;
-
-                break;
-                }
-            }
-        }
-
-        if(reg_3.isValid() && !check_ok){
-            switch(validator_3.validate(str,pos)){
-            case QValidator::Invalid:
-                qCDebug(MAIN_WINDOW_LOG)<<"reg_3 QValidator::Invalid";
-                break;
-            case QValidator::Intermediate:
-                qCDebug(MAIN_WINDOW_LOG)<<"reg_3 QValidator::Intermediate";
-                break;
-            case QValidator::Acceptable:{
-                qCDebug(MAIN_WINDOW_LOG)<<"reg_3 QValidator::Acceptable";
-                QString command_str(str.simplified());
-                QString command = command_str.mid(command_str.indexOf("<")+1, command_str.indexOf(">")-command_str.indexOf("<")-1);
-                if(command.compare("const")==0 || command.compare("")==0){
-                    QStringList list = command_str.split(QRegularExpression("[:\\s]"));
-                    table = list[1];
+            QString scale_offsetX_offsetY(str.mid(str.indexOf("(") + 1, str.indexOf(")") - str.indexOf("(") - 1).remove(QRegularExpression("\\s")));
+            QStringList list = scale_offsetX_offsetY.split(",");
+            scale   = list[0];
+            offsetX = list[1];
+            offsetY = list[2];
+            check_ok = true;
+        } else if (reg_3.match(str).hasMatch()) {
+            QString command_str(str.simplified());
+            QString command = command_str.mid(command_str.indexOf("<") + 1, command_str.indexOf(">") - command_str.indexOf("<") - 1).trimmed();
+            if (command.compare("const") == 0 || command.isEmpty()) {
+                QString afterCmd = command_str.mid(command_str.indexOf(">") + 1).trimmed();
+                QStringList list = afterCmd.split(QRegularExpression("[:\\s]+"), Qt::SkipEmptyParts);
+                if (list.size() >= 3) {
+                    table = list[0];
                     field = x_unit == 1 ? QString("TimeMS") : QString("TimeUS");
-                    QString constant_value  = list[2];
-                    QString style_color = list[3];
-                    QStringList style_color_list = style_color.split(".");
-                    style = style_color_list[0];
-                    color = style_color_list[1];
-                    _constant_value = constant_value.toDouble();
-
-                    _is_constant = true;
+                    QString constant_value = list[1];
+                    QStringList style_color_list = list[2].split(".");
+                    if (style_color_list.size() >= 2) {
+                        style = style_color_list[0];
+                        color = style_color_list[1];
+                        _constant_value = constant_value.toDouble();
+                        _is_constant = true;
+                        check_ok = true;
+                    }
                 }
-
-                check_ok = true;
-
-                break;
             }
-            }
+        } else {
+            qCDebug(MAIN_WINDOW_LOG) << "Invalid conf line:" << str;
         }
 
-        if(_findTable(table) || _dialog->get_csv_mode()){
-            if(_findField(table, field) || _dialog->get_csv_mode()){
+        if (!check_ok) {
+            _is_constant = false;
+            continue;
+        }
+
+        if (_findTable(table) || _dialog->get_csv_mode()) {
+            if (_findField(table, field) || _dialog->get_csv_mode()) {
                 plotGraph(table,
                           field,
                           offsetX.toInt(),
-                          offsetY.toFloat(),
-                          scale.toFloat(),
+                          offsetY.toDouble(),
+                          scale.toDouble(),
                           style.toInt(),
                           color.toInt(),
                           0,
                           true);
+            } else {
+                _is_constant = false;
             }
+        } else {
+            _is_constant = false;
         }
     }
     _ui.customPlot->replot();

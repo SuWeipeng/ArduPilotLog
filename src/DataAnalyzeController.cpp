@@ -11,6 +11,7 @@ DataAnalyzeController::DataAnalyzeController()
 {
     connect(MainWindow::getMainWindow(),  &MainWindow::treeWidgetAddItem, this, &DataAnalyzeController::_setTableList);
     connect(APLRead::getAPLRead(),  &APLRead::fileOpened, this, &DataAnalyzeController::init);
+    connect(MainWindow::getMainWindow()->dialog(), &Dialog::gotCSVDir, this, &DataAnalyzeController::init);
     connect(this, &DataAnalyzeController::plotGraph, MainWindow::getMainWindow(),  &MainWindow::plotGraph);
     connect(this, &DataAnalyzeController::clearGraph, MainWindow::getMainWindow(),  &MainWindow::clearGraphNotTree);
     connect(this, &DataAnalyzeController::clear_alreadyPloted, MainWindow::getMainWindow(),  &MainWindow::clear_alreadyPloted);
@@ -24,6 +25,16 @@ DataAnalyzeController::DataAnalyzeController()
 void DataAnalyzeController::init()
 {
     _tableList.clear();
+    _tableList1.clear();
+    _tableList2.clear();
+    _tableList3.clear();
+    _tableList4.clear();
+    _tableList5.clear();
+    _tableList6.clear();
+    _tableList7.clear();
+    _tableList8.clear();
+    _tableList9.clear();
+    _tableList10.clear();
     MainWindow::getMainWindow()->requestTableList();
 
     _lineList.clear();
@@ -32,15 +43,14 @@ void DataAnalyzeController::init()
     _colorList << COLOR_LIST_INIT;
     _available_colorList = _colorList;
 
-    for(int i=0; i<10; i++){
+    for (int i = 0; i < MAX_LINE_NUM; i++) {
         _fieldList[i].clear();
-    }
-
-    for(int i=0; i<MAX_LINE_NUM; i++){
+        tables[i].clear();
+        fields[i].clear();
         _visible[i] = false;
-        _scale[i]   = 1.0f;
+        _scale[i]   = 1.0;
         _offsetX[i] = 0;
-        _offsetY[i] = 0.0f;
+        _offsetY[i] = 0.0;
         _style[i]   = 0;
         _color[i]   = 0;
     }
@@ -56,200 +66,142 @@ void DataAnalyzeController::init()
     emit tableList9Changed();
     emit tableList10Changed();
 
-    emit scale1Changed();
-    emit scale2Changed();
-    emit scale3Changed();
-    emit scale4Changed();
-    emit scale5Changed();
-    emit scale6Changed();
-    emit scale7Changed();
-    emit scale8Changed();
-    emit scale9Changed();
-    emit scale10Changed();
+    for (int i = 0; i < MAX_LINE_NUM; ++i) {
+        _emitFieldListChanged(i);
+        _emitVisibleChanged(i);
+        _emitScaleChanged(i);
+        _emitOffsetXChanged(i);
+        _emitOffsetYChanged(i);
+    }
 
-    emit offsetX1Changed();
-    emit offsetX2Changed();
-    emit offsetX3Changed();
-    emit offsetX4Changed();
-    emit offsetX5Changed();
-    emit offsetX6Changed();
-    emit offsetX7Changed();
-    emit offsetX8Changed();
-    emit offsetX9Changed();
-    emit offsetX10Changed();
+    _update_colorList();
+}
 
-    emit offsetY1Changed();
-    emit offsetY2Changed();
-    emit offsetY3Changed();
-    emit offsetY4Changed();
-    emit offsetY5Changed();
-    emit offsetY6Changed();
-    emit offsetY7Changed();
-    emit offsetY8Changed();
-    emit offsetY9Changed();
-    emit offsetY10Changed();
+void DataAnalyzeController::hideAll()
+{
+    for (int i = 0; i < MAX_LINE_NUM; ++i) {
+        if (_visible[i]) {
+            _visible[i] = false;
+            _emitVisibleChanged(i);
+        }
+    }
+    _plot();
 }
 
 void DataAnalyzeController::_setTableList(QString table)
 {
-    if (!_tableList.contains(table)){
-        _tableList<<table;
+    if (!_tableList.contains(table)) {
+        _tableList << table;
     }
-    _tableList1 = _tableList;
-    _tableList2 = _tableList;
-    _tableList3 = _tableList;
-    _tableList4 = _tableList;
-    _tableList5 = _tableList;
-    _tableList6 = _tableList;
-    _tableList7 = _tableList;
-    _tableList8 = _tableList;
-    _tableList9 = _tableList;
-    _tableList10= _tableList;
+    _tableList1  = _tableList;
+    _tableList2  = _tableList;
+    _tableList3  = _tableList;
+    _tableList4  = _tableList;
+    _tableList5  = _tableList;
+    _tableList6  = _tableList;
+    _tableList7  = _tableList;
+    _tableList8  = _tableList;
+    _tableList9  = _tableList;
+    _tableList10 = _tableList;
 }
 
-bool
-DataAnalyzeController::_isNumber(QString n)
+bool DataAnalyzeController::_isNumber(QString n)
 {
     bool ret = false;
-    n.toDouble(&ret);
+    n.trimmed().toDouble(&ret);
     return ret;
 }
 
-void
-DataAnalyzeController::_update_colorList(){
+void DataAnalyzeController::_update_colorList()
+{
     _available_colorList = _colorList;
-    for(int i=0; i<MAX_LINE_NUM; i++){
-        if (_visible[i] &&
-            _available_colorList.contains(_colorList.at(_color[i])))
-        {
+    for (int i = 0; i < MAX_LINE_NUM; i++) {
+        if (_visible[i] && _color[i] >= 0 && _color[i] < _colorList.size() &&
+            _available_colorList.contains(_colorList.at(_color[i]))) {
             _available_colorList.removeOne(_colorList.at(_color[i]));
         }
     }
 
-    for(int i=0; i<MAX_LINE_NUM; i++){
-        if(!_visible[i]){
-            switch(i){
-            case 0:
-                emit colorList1Changed();
-                break;
-            case 1:
-                emit colorList2Changed();
-                break;
-            case 2:
-                emit colorList3Changed();
-                break;
-            case 3:
-                emit colorList4Changed();
-                break;
-            case 4:
-                emit colorList5Changed();
-                break;
-            case 5:
-                emit colorList6Changed();
-                break;
-            case 6:
-                emit colorList7Changed();
-                break;
-            case 7:
-                emit colorList8Changed();
-                break;
-            case 8:
-                emit colorList9Changed();
-                break;
-            case 9:
-                emit colorList10Changed();
-                break;
+    for (int i = 0; i < MAX_LINE_NUM; i++) {
+        if (!_visible[i]) {
+            switch (i) {
+            case 0: emit colorList1Changed(); break;
+            case 1: emit colorList2Changed(); break;
+            case 2: emit colorList3Changed(); break;
+            case 3: emit colorList4Changed(); break;
+            case 4: emit colorList5Changed(); break;
+            case 5: emit colorList6Changed(); break;
+            case 6: emit colorList7Changed(); break;
+            case 7: emit colorList8Changed(); break;
+            case 8: emit colorList9Changed(); break;
+            case 9: emit colorList10Changed(); break;
             }
         }
     }
 }
 
-void
-DataAnalyzeController::_update_hide_tables(QString table, uint8_t idx)
+void DataAnalyzeController::_update_hide_tables(QString table, uint8_t idx)
 {
     if (table.isEmpty()) return;
 
-    _tableList1 = _tableList;
-    _tableList2 = _tableList;
-    _tableList3 = _tableList;
-    _tableList4 = _tableList;
-    _tableList5 = _tableList;
-    _tableList6 = _tableList;
-    _tableList7 = _tableList;
-    _tableList8 = _tableList;
-    _tableList9 = _tableList;
-    _tableList10= _tableList;
+    _tableList1  = _tableList;
+    _tableList2  = _tableList;
+    _tableList3  = _tableList;
+    _tableList4  = _tableList;
+    _tableList5  = _tableList;
+    _tableList6  = _tableList;
+    _tableList7  = _tableList;
+    _tableList8  = _tableList;
+    _tableList9  = _tableList;
+    _tableList10 = _tableList;
 
-    for(int i=0; i<MAX_LINE_NUM; i++){
-        if(!_visible[i] && i > idx){
-            switch(i){
-            case 0:
-                _tableList1.swapItemsAt(0, _tableList1.indexOf(table));
-                emit tableList1Changed();
-                break;
-            case 1:
-                _tableList2.swapItemsAt(0, _tableList2.indexOf(table));
-                emit tableList2Changed();
-                break;
-            case 2:
-                _tableList3.swapItemsAt(0, _tableList3.indexOf(table));
-                emit tableList3Changed();
-                break;
-            case 3:
-                _tableList4.swapItemsAt(0, _tableList4.indexOf(table));
-                emit tableList4Changed();
-                break;
-            case 4:
-                _tableList5.swapItemsAt(0, _tableList5.indexOf(table));
-                emit tableList5Changed();
-                break;
-            case 5:
-                _tableList6.swapItemsAt(0, _tableList6.indexOf(table));
-                emit tableList6Changed();
-                break;
-            case 6:
-                _tableList7.swapItemsAt(0, _tableList7.indexOf(table));
-                emit tableList7Changed();
-                break;
-            case 7:
-                _tableList8.swapItemsAt(0, _tableList8.indexOf(table));
-                emit tableList8Changed();
-                break;
-            case 8:
-                _tableList9.swapItemsAt(0, _tableList9.indexOf(table));
-                emit tableList9Changed();
-                break;
-            case 9:
-                _tableList10.swapItemsAt(0, _tableList10.indexOf(table));
-                emit tableList10Changed();
-                break;
+    auto swapToFront = [&table](QStringList& list) {
+        const int pos = list.indexOf(table);
+        if (pos > 0) {
+            list.swapItemsAt(0, pos);
+        }
+    };
+
+    for (int i = 0; i < MAX_LINE_NUM; i++) {
+        if (!_visible[i] && i > idx) {
+            switch (i) {
+            case 0: swapToFront(_tableList1);  emit tableList1Changed();  break;
+            case 1: swapToFront(_tableList2);  emit tableList2Changed();  break;
+            case 2: swapToFront(_tableList3);  emit tableList3Changed();  break;
+            case 3: swapToFront(_tableList4);  emit tableList4Changed();  break;
+            case 4: swapToFront(_tableList5);  emit tableList5Changed();  break;
+            case 5: swapToFront(_tableList6);  emit tableList6Changed();  break;
+            case 6: swapToFront(_tableList7);  emit tableList7Changed();  break;
+            case 7: swapToFront(_tableList8);  emit tableList8Changed();  break;
+            case 8: swapToFront(_tableList9);  emit tableList9Changed();  break;
+            case 9: swapToFront(_tableList10); emit tableList10Changed(); break;
             }
         }
     }
 }
 
-void
-DataAnalyzeController::_plot(){
+void DataAnalyzeController::_plot()
+{
     QCustomPlot* customPlot = MainWindow::getMainWindow()->ui().customPlot;
     QList<int> list;
 
-    MainWindow::getMainWindow()->ui().splitter->setSizes(list<<0<<1);
+    MainWindow::getMainWindow()->ui().splitter->setSizes(list << 0 << 1);
 
     emit clearGraph();
-
     emit clear_alreadyPloted();
 
     _update_colorList();
 
-    for(int i=0; i<MAX_LINE_NUM; i++){
-        if(_visible[i]){
+    for (int i = 0; i < MAX_LINE_NUM; i++) {
+        if (_visible[i] && !tables[i].isEmpty() && !fields[i].isEmpty()) {
+            const int safeColor = (_color[i] >= 0 && _color[i] < _colorList.size()) ? _color[i] : 0;
             emit plotGraph(tables[i],
                            fields[i],
                            _offsetX[i],
                            _offsetY[i],
                            _scale[i],
                            _style[i],
-                           _color[i],
+                           safeColor,
                            _visible[i],
                            false);
         }
@@ -257,793 +209,210 @@ DataAnalyzeController::_plot(){
     customPlot->replot();
 }
 
-
-
-// Row 1
-void
-DataAnalyzeController::setFieldList1(QString table)
+void DataAnalyzeController::_emitVisibleChanged(int idx)
 {
-    tables[0] = table;
+    switch (idx) {
+    case 0: emit visible1Changed(); break;
+    case 1: emit visible2Changed(); break;
+    case 2: emit visible3Changed(); break;
+    case 3: emit visible4Changed(); break;
+    case 4: emit visible5Changed(); break;
+    case 5: emit visible6Changed(); break;
+    case 6: emit visible7Changed(); break;
+    case 7: emit visible8Changed(); break;
+    case 8: emit visible9Changed(); break;
+    case 9: emit visible10Changed(); break;
+    }
+}
 
+void DataAnalyzeController::_emitScaleChanged(int idx)
+{
+    switch (idx) {
+    case 0: emit scale1Changed(); break;
+    case 1: emit scale2Changed(); break;
+    case 2: emit scale3Changed(); break;
+    case 3: emit scale4Changed(); break;
+    case 4: emit scale5Changed(); break;
+    case 5: emit scale6Changed(); break;
+    case 6: emit scale7Changed(); break;
+    case 7: emit scale8Changed(); break;
+    case 8: emit scale9Changed(); break;
+    case 9: emit scale10Changed(); break;
+    }
+}
+
+void DataAnalyzeController::_emitOffsetXChanged(int idx)
+{
+    switch (idx) {
+    case 0: emit offsetX1Changed(); break;
+    case 1: emit offsetX2Changed(); break;
+    case 2: emit offsetX3Changed(); break;
+    case 3: emit offsetX4Changed(); break;
+    case 4: emit offsetX5Changed(); break;
+    case 5: emit offsetX6Changed(); break;
+    case 6: emit offsetX7Changed(); break;
+    case 7: emit offsetX8Changed(); break;
+    case 8: emit offsetX9Changed(); break;
+    case 9: emit offsetX10Changed(); break;
+    }
+}
+
+void DataAnalyzeController::_emitOffsetYChanged(int idx)
+{
+    switch (idx) {
+    case 0: emit offsetY1Changed(); break;
+    case 1: emit offsetY2Changed(); break;
+    case 2: emit offsetY3Changed(); break;
+    case 3: emit offsetY4Changed(); break;
+    case 4: emit offsetY5Changed(); break;
+    case 5: emit offsetY6Changed(); break;
+    case 6: emit offsetY7Changed(); break;
+    case 7: emit offsetY8Changed(); break;
+    case 8: emit offsetY9Changed(); break;
+    case 9: emit offsetY10Changed(); break;
+    }
+}
+
+void DataAnalyzeController::_emitFieldListChanged(int idx)
+{
+    switch (idx) {
+    case 0: emit fieldList1Changed(); break;
+    case 1: emit fieldList2Changed(); break;
+    case 2: emit fieldList3Changed(); break;
+    case 3: emit fieldList4Changed(); break;
+    case 4: emit fieldList5Changed(); break;
+    case 5: emit fieldList6Changed(); break;
+    case 6: emit fieldList7Changed(); break;
+    case 7: emit fieldList8Changed(); break;
+    case 8: emit fieldList9Changed(); break;
+    case 9: emit fieldList10Changed(); break;
+    }
+}
+
+void DataAnalyzeController::_setFieldListRow(int idx, const QString& table)
+{
+    tables[idx] = table;
     /* 树按“基名→实例号→字段”分组显示后，字段列表按真实表名统一获取 */
-    _fieldList[0] = MainWindow::getMainWindow()->getFieldList(table);
-    emit fieldList1Changed();
-
-    _update_hide_tables(table, 0);
+    _fieldList[idx] = MainWindow::getMainWindow()->getFieldList(table);
+    _emitFieldListChanged(idx);
+    _update_hide_tables(table, static_cast<uint8_t>(idx));
 }
 
-void
-DataAnalyzeController::setField1(QString field){
-    fields[0] = field;
-    if(field.compare("TimeUS") != 0) setVisible1(true);
-    if (_visible[0]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setScale1(QString scale){
-    if(!_isNumber(scale)) return;
-
-    _scale[0] = scale.left(scale.length()).toFloat();
-    _scale[0] = QString::number(_scale[0], 'f', 3).toFloat();
-    emit scale1Changed();
-    if (_visible[0]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setOffsetX1(QString offset){
-    if(!_isNumber(offset)) return;
-
-    _offsetX[0] = (int)offset.left(offset.length()).toFloat();
-    emit offsetX1Changed();
-    if (_visible[0]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setOffsetY1(QString offset){
-    if(!_isNumber(offset)) return;
-
-    _offsetY[0] = offset.left(offset.length()).toFloat();
-    _offsetY[0] = QString::number(_offsetY[0], 'f', 2).toFloat();
-    emit offsetY1Changed();
-    if (_visible[0]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setVisible1(bool visible){
-    _visible[0] = visible;
-    emit visible1Changed();
-    _plot();
-}
-
-void
-DataAnalyzeController::setLineStyle1(int style){
-    _style[0] = style;
-    if (_visible[0]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setLineColor1(QString color){
-    _color[0] = _colorList.indexOf(color);
-    if (_visible[0]) {
-        _plot();
-    }
-}
-
-// Row 2
-void
-DataAnalyzeController::setFieldList2(QString table)
+void DataAnalyzeController::_setFieldRow(int idx, const QString& field)
 {
-    tables[1] = table;
-
-    _fieldList[1] = MainWindow::getMainWindow()->getFieldList(table);
-    emit fieldList2Changed();
-
-    _update_hide_tables(table, 1);
-}
-
-void
-DataAnalyzeController::setField2(QString field){
-    fields[1] = field;
-    if(field.compare("TimeUS") != 0) setVisible2(true);
-    if (_visible[1]) {
+    fields[idx] = field;
+    if (!field.isEmpty() && field.compare("TimeUS") != 0 && field.compare("TimeMS") != 0) {
+        if (!_visible[idx]) {
+            _visible[idx] = true;
+            _emitVisibleChanged(idx);
+        }
+    }
+    if (_visible[idx]) {
         _plot();
     }
 }
 
-void
-DataAnalyzeController::setScale2(QString scale){
-    if(!_isNumber(scale)) return;
-
-    _scale[1] = scale.left(scale.length()).toFloat();
-    _scale[1] = QString::number(_scale[1], 'f', 3).toFloat();
-    emit scale2Changed();
-    if (_visible[1]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setOffsetX2(QString offset){
-    if(!_isNumber(offset)) return;
-
-    _offsetX[1] = (int)offset.left(offset.length()).toFloat();
-    emit offsetX2Changed();
-    if (_visible[1]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setOffsetY2(QString offset){
-    if(!_isNumber(offset)) return;
-
-    _offsetY[1] = offset.left(offset.length()).toFloat();
-    _offsetY[1] = QString::number(_offsetY[1], 'f', 2).toFloat();
-    emit offsetY2Changed();
-    if (_visible[1]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setVisible2(bool visible){
-    _visible[1] = visible;
-    emit visible2Changed();
-    _plot();
-}
-
-void
-DataAnalyzeController::setLineStyle2(int style){
-    _style[1] = style;
-    if (_visible[1]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setLineColor2(QString color){
-    _color[1] = _colorList.indexOf(color);
-    if (_visible[1]) {
-        _plot();
-    }
-}
-
-// Row 3
-void
-DataAnalyzeController::setFieldList3(QString table)
+void DataAnalyzeController::_setScaleRow(int idx, const QString& scale)
 {
-    tables[2] = table;
+    if (!_isNumber(scale)) return;
 
-    _fieldList[2] = MainWindow::getMainWindow()->getFieldList(table);
-    emit fieldList3Changed();
-
-    _update_hide_tables(table, 2);
-}
-
-void
-DataAnalyzeController::setField3(QString field){
-    fields[2] = field;
-    if(field.compare("TimeUS") != 0) setVisible3(true);
-    _plot();
-}
-
-void
-DataAnalyzeController::setScale3(QString scale){
-    if(!_isNumber(scale)) return;
-
-    _scale[2] = scale.left(scale.length()).toFloat();
-    _scale[2] = QString::number(_scale[2], 'f', 3).toFloat();
-    emit scale3Changed();
-    if (_visible[2]) {
+    const double newScale = scale.trimmed().toDouble();
+    if (qFuzzyCompare(_scale[idx] + 1.0, newScale + 1.0)) {
+        return;
+    }
+    _scale[idx] = newScale;
+    _emitScaleChanged(idx);
+    if (_visible[idx]) {
         _plot();
     }
 }
 
-void
-DataAnalyzeController::setOffsetX3(QString offset){
-    if(!_isNumber(offset)) return;
-
-    _offsetX[2] = (int)offset.left(offset.length()).toFloat();
-    emit offsetX3Changed();
-    if (_visible[2]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setOffsetY3(QString offset){
-    if(!_isNumber(offset)) return;
-
-    _offsetY[2] = offset.left(offset.length()).toFloat();
-    _offsetY[2] = QString::number(_offsetY[2], 'f', 2).toFloat();
-    emit offsetY3Changed();
-    if (_visible[2]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setVisible3(bool visible){
-    _visible[2] = visible;
-    emit visible3Changed();
-    _plot();
-}
-
-void
-DataAnalyzeController::setLineStyle3(int style){
-    _style[2] = style;
-    if (_visible[2]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setLineColor3(QString color){
-    _color[2] = _colorList.indexOf(color);
-    if (_visible[2]) {
-        _plot();
-    }
-}
-
-// Row 4
-void
-DataAnalyzeController::setFieldList4(QString table)
+void DataAnalyzeController::_setOffsetXRow(int idx, const QString& offset)
 {
-    tables[3] = table;
+    if (!_isNumber(offset)) return;
 
-    _fieldList[3] = MainWindow::getMainWindow()->getFieldList(table);
-    emit fieldList4Changed();
-
-    _update_hide_tables(table, 3);
-}
-
-void
-DataAnalyzeController::setField4(QString field){
-    fields[3] = field;
-    if(field.compare("TimeUS") != 0) setVisible4(true);
-    if (_visible[3]) {
+    const int newOffset = static_cast<int>(offset.trimmed().toDouble());
+    if (_offsetX[idx] == newOffset) {
+        return;
+    }
+    _offsetX[idx] = newOffset;
+    _emitOffsetXChanged(idx);
+    if (_visible[idx]) {
         _plot();
     }
 }
 
-void
-DataAnalyzeController::setScale4(QString scale){
-    if(!_isNumber(scale)) return;
-
-    _scale[3] = scale.left(scale.length()).toFloat();
-    _scale[3] = QString::number(_scale[3], 'f', 3).toFloat();
-    emit scale4Changed();
-    if (_visible[3]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setOffsetX4(QString offset){
-    if(!_isNumber(offset)) return;
-
-    _offsetX[3] = (int)offset.left(offset.length()).toFloat();
-    emit offsetX4Changed();
-    if (_visible[3]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setOffsetY4(QString offset){
-    if(!_isNumber(offset)) return;
-
-    _offsetY[3] = offset.left(offset.length()).toFloat();
-    _offsetY[3] = QString::number(_offsetY[3], 'f', 2).toFloat();
-    emit offsetY4Changed();
-    if (_visible[3]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setVisible4(bool visible){
-    _visible[3] = visible;
-    emit visible4Changed();
-    _plot();
-}
-
-void
-DataAnalyzeController::setLineStyle4(int style){
-    _style[3] = style;
-    if (_visible[3]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setLineColor4(QString color){
-    _color[3] = _colorList.indexOf(color);
-    if (_visible[3]) {
-        _plot();
-    }
-}
-
-// Row 5
-void
-DataAnalyzeController::setFieldList5(QString table)
+void DataAnalyzeController::_setOffsetYRow(int idx, const QString& offset)
 {
-    tables[4] = table;
+    if (!_isNumber(offset)) return;
 
-    _fieldList[4] = MainWindow::getMainWindow()->getFieldList(table);
-    emit fieldList5Changed();
-
-    _update_hide_tables(table, 4);
-}
-
-void
-DataAnalyzeController::setField5(QString field){
-    fields[4] = field;
-    if(field.compare("TimeUS") != 0) setVisible5(true);
-    if (_visible[4]) {
+    const double newOffset = offset.trimmed().toDouble();
+    if (qFuzzyCompare(_offsetY[idx] + 1.0, newOffset + 1.0)) {
+        return;
+    }
+    _offsetY[idx] = newOffset;
+    _emitOffsetYChanged(idx);
+    if (_visible[idx]) {
         _plot();
     }
 }
 
-void
-DataAnalyzeController::setScale5(QString scale){
-    if(!_isNumber(scale)) return;
-
-    _scale[4] = scale.left(scale.length()).toFloat();
-    _scale[4] = QString::number(_scale[4], 'f', 3).toFloat();
-    emit scale5Changed();
-    if (_visible[4]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setOffsetX5(QString offset){
-    if(!_isNumber(offset)) return;
-
-    _offsetX[4] = (int)offset.left(offset.length()).toFloat();
-    emit offsetX5Changed();
-    if (_visible[4]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setOffsetY5(QString offset){
-    if(!_isNumber(offset)) return;
-
-    _offsetY[4] = offset.left(offset.length()).toFloat();
-    _offsetY[4] = QString::number(_offsetY[4], 'f', 2).toFloat();
-    emit offsetY5Changed();
-    if (_visible[4]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setVisible5(bool visible){
-    _visible[4] = visible;
-    emit visible5Changed();
-    _plot();
-}
-
-void
-DataAnalyzeController::setLineStyle5(int style){
-    _style[4] = style;
-    if (_visible[4]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setLineColor5(QString color){
-    _color[4] = _colorList.indexOf(color);
-    if (_visible[4]) {
-        _plot();
-    }
-}
-
-// Row 6
-void
-DataAnalyzeController::setFieldList6(QString table)
+void DataAnalyzeController::_setVisibleRow(int idx, bool visible)
 {
-    tables[5] = table;
-
-    _fieldList[5] = MainWindow::getMainWindow()->getFieldList(table);
-    emit fieldList6Changed();
-
-    _update_hide_tables(table, 5);
-}
-
-void
-DataAnalyzeController::setField6(QString field){
-    fields[5] = field;
-    if(field.compare("TimeUS") != 0) setVisible6(true);
-    if (_visible[5]) {
-        _plot();
+    if (_visible[idx] == visible) {
+        return;
     }
-}
-
-void
-DataAnalyzeController::setScale6(QString scale){
-    if(!_isNumber(scale)) return;
-
-    _scale[5] = scale.left(scale.length()).toFloat();
-    _scale[5] = QString::number(_scale[5], 'f', 3).toFloat();
-    emit scale6Changed();
-    if (_visible[5]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setOffsetX6(QString offset){
-    if(!_isNumber(offset)) return;
-
-    _offsetX[5] = (int)offset.left(offset.length()).toFloat();
-    emit offsetX6Changed();
-    if (_visible[5]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setOffsetY6(QString offset){
-    if(!_isNumber(offset)) return;
-
-    _offsetY[5] = offset.left(offset.length()).toFloat();
-    _offsetY[5] = QString::number(_offsetY[5], 'f', 2).toFloat();
-    emit offsetY6Changed();
-    if (_visible[5]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setVisible6(bool visible){
-    _visible[5] = visible;
-    emit visible6Changed();
+    _visible[idx] = visible;
+    _emitVisibleChanged(idx);
     _plot();
 }
 
-void
-DataAnalyzeController::setLineStyle6(int style){
-    _style[5] = style;
-    if (_visible[5]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setLineColor6(QString color){
-    _color[5] = _colorList.indexOf(color);
-    if (_visible[5]) {
-        _plot();
-    }
-}
-
-// Row 7
-void
-DataAnalyzeController::setFieldList7(QString table)
+void DataAnalyzeController::_setLineStyleRow(int idx, int style)
 {
-    tables[6] = table;
-
-    _fieldList[6] = MainWindow::getMainWindow()->getFieldList(table);
-    emit fieldList7Changed();
-
-    _update_hide_tables(table, 6);
-}
-
-void
-DataAnalyzeController::setField7(QString field){
-    fields[6] = field;
-    if(field.compare("TimeUS") != 0) setVisible7(true);
-    if (_visible[6]) {
+    if (_style[idx] == style) {
+        return;
+    }
+    _style[idx] = style;
+    if (_visible[idx]) {
         _plot();
     }
 }
 
-void
-DataAnalyzeController::setScale7(QString scale){
-    if(!_isNumber(scale)) return;
-
-    _scale[6] = scale.left(scale.length()).toFloat();
-    _scale[6] = QString::number(_scale[6], 'f', 3).toFloat();
-    emit scale7Changed();
-    if (_visible[6]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setOffsetX7(QString offset){
-    if(!_isNumber(offset)) return;
-
-    _offsetX[6] = (int)offset.left(offset.length()).toFloat();
-    emit offsetX7Changed();
-    if (_visible[6]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setOffsetY7(QString offset){
-    if(!_isNumber(offset)) return;
-
-    _offsetY[6] = offset.left(offset.length()).toFloat();
-    _offsetY[6] = QString::number(_offsetY[6], 'f', 2).toFloat();
-    emit offsetY7Changed();
-    if (_visible[6]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setVisible7(bool visible){
-    _visible[6] = visible;
-    emit visible7Changed();
-    _plot();
-}
-
-void
-DataAnalyzeController::setLineStyle7(int style){
-    _style[6] = style;
-    if (_visible[6]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setLineColor7(QString color){
-    _color[6] = _colorList.indexOf(color);
-    if (_visible[6]) {
-        _plot();
-    }
-}
-
-// Row 8
-void
-DataAnalyzeController::setFieldList8(QString table)
+void DataAnalyzeController::_setLineColorRow(int idx, const QString& color)
 {
-    tables[7] = table;
-
-    _fieldList[7] = MainWindow::getMainWindow()->getFieldList(table);
-    emit fieldList8Changed();
-
-    _update_hide_tables(table, 7);
-}
-
-void
-DataAnalyzeController::setField8(QString field){
-    fields[7] = field;
-    if(field.compare("TimeUS") != 0) setVisible8(true);
-    if (_visible[7]) {
+    const int colorIdx = _colorList.indexOf(color);
+    if (colorIdx < 0) {
+        return;
+    }
+    if (_color[idx] == colorIdx) {
+        return;
+    }
+    _color[idx] = colorIdx;
+    if (_visible[idx]) {
         _plot();
     }
 }
 
-void
-DataAnalyzeController::setScale8(QString scale){
-    if(!_isNumber(scale)) return;
+// Row 1..10 wrappers (preserve exact QML API)
+#define DEFINE_ROW_METHODS(N, IDX) \
+void DataAnalyzeController::setFieldList##N(QString table) { _setFieldListRow(IDX, table); } \
+void DataAnalyzeController::setField##N(QString field)     { _setFieldRow(IDX, field); } \
+void DataAnalyzeController::setScale##N(QString scale)     { _setScaleRow(IDX, scale); } \
+void DataAnalyzeController::setOffsetX##N(QString offset)  { _setOffsetXRow(IDX, offset); } \
+void DataAnalyzeController::setOffsetY##N(QString offset)  { _setOffsetYRow(IDX, offset); } \
+void DataAnalyzeController::setVisible##N(bool visible)    { _setVisibleRow(IDX, visible); } \
+void DataAnalyzeController::setLineStyle##N(int style)     { _setLineStyleRow(IDX, style); } \
+void DataAnalyzeController::setLineColor##N(QString color) { _setLineColorRow(IDX, color); }
 
-    _scale[7] = scale.left(scale.length()).toFloat();
-    _scale[7] = QString::number(_scale[7], 'f', 3).toFloat();
-    emit scale8Changed();
-    if (_visible[7]) {
-        _plot();
-    }
-}
+DEFINE_ROW_METHODS(1, 0)
+DEFINE_ROW_METHODS(2, 1)
+DEFINE_ROW_METHODS(3, 2)
+DEFINE_ROW_METHODS(4, 3)
+DEFINE_ROW_METHODS(5, 4)
+DEFINE_ROW_METHODS(6, 5)
+DEFINE_ROW_METHODS(7, 6)
+DEFINE_ROW_METHODS(8, 7)
+DEFINE_ROW_METHODS(9, 8)
+DEFINE_ROW_METHODS(10, 9)
 
-void
-DataAnalyzeController::setOffsetX8(QString offset){
-    if(!_isNumber(offset)) return;
-
-    _offsetX[7] = (int)offset.left(offset.length()).toFloat();
-    emit offsetX8Changed();
-    if (_visible[7]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setOffsetY8(QString offset){
-    if(!_isNumber(offset)) return;
-
-    _offsetY[7] = offset.left(offset.length()).toFloat();
-    _offsetY[7] = QString::number(_offsetY[7], 'f', 2).toFloat();
-    emit offsetY8Changed();
-    if (_visible[7]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setVisible8(bool visible){
-    _visible[7] = visible;
-    emit visible8Changed();
-    _plot();
-}
-
-void
-DataAnalyzeController::setLineStyle8(int style){
-    _style[7] = style;
-    if (_visible[7]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setLineColor8(QString color){
-    _color[7] = _colorList.indexOf(color);
-    if (_visible[7]) {
-        _plot();
-    }
-}
-
-// Row 9
-void
-DataAnalyzeController::setFieldList9(QString table)
-{
-    tables[8] = table;
-
-    _fieldList[8] = MainWindow::getMainWindow()->getFieldList(table);
-    emit fieldList9Changed();
-
-    _update_hide_tables(table, 8);
-}
-
-void
-DataAnalyzeController::setField9(QString field){
-    fields[8] = field;
-    if(field.compare("TimeUS") != 0) setVisible9(true);
-    if (_visible[8]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setScale9(QString scale){
-    if(!_isNumber(scale)) return;
-
-    _scale[8] = scale.left(scale.length()).toFloat();
-    _scale[8] = QString::number(_scale[8], 'f', 3).toFloat();
-    emit scale9Changed();
-    if (_visible[8]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setOffsetX9(QString offset){
-    if(!_isNumber(offset)) return;
-
-    _offsetX[8] = (int)offset.left(offset.length()).toFloat();
-    emit offsetX9Changed();
-    if (_visible[8]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setOffsetY9(QString offset){
-    if(!_isNumber(offset)) return;
-
-    _offsetY[8] = offset.left(offset.length()).toFloat();
-    _offsetY[8] = QString::number(_offsetY[8], 'f', 2).toFloat();
-    emit offsetY9Changed();
-    if (_visible[8]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setVisible9(bool visible){
-    _visible[8] = visible;
-    emit visible9Changed();
-    _plot();
-}
-
-void
-DataAnalyzeController::setLineStyle9(int style){
-    _style[8] = style;
-    if (_visible[8]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setLineColor9(QString color){
-    _color[8] = _colorList.indexOf(color);
-    if (_visible[8]) {
-        _plot();
-    }
-}
-
-// Row 10
-void
-DataAnalyzeController::setFieldList10(QString table)
-{
-    tables[9] = table;
-
-    _fieldList[9] = MainWindow::getMainWindow()->getFieldList(table);
-    emit fieldList10Changed();
-
-    _update_hide_tables(table, 9);
-}
-
-void
-DataAnalyzeController::setField10(QString field){
-    fields[9] = field;
-    if(field.compare("TimeUS") != 0) setVisible10(true);
-    if (_visible[9]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setScale10(QString scale){
-    if(!_isNumber(scale)) return;
-
-    _scale[9] = scale.left(scale.length()).toFloat();
-    _scale[9] = QString::number(_scale[9], 'f', 3).toFloat();
-    emit scale10Changed();
-    if (_visible[9]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setOffsetX10(QString offset){
-    if(!_isNumber(offset)) return;
-
-    _offsetX[9] = (int)offset.left(offset.length()).toFloat();
-    emit offsetX10Changed();
-    if (_visible[9]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setOffsetY10(QString offset){
-    if(!_isNumber(offset)) return;
-
-    _offsetY[9] = offset.left(offset.length()).toFloat();
-    _offsetY[9] = QString::number(_offsetY[9], 'f', 2).toFloat();
-    emit offsetY10Changed();
-    if (_visible[9]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setVisible10(bool visible){
-    _visible[9] = visible;
-    emit visible10Changed();
-    _plot();
-}
-
-void
-DataAnalyzeController::setLineStyle10(int style){
-    _style[9] = style;
-    if (_visible[9]) {
-        _plot();
-    }
-}
-
-void
-DataAnalyzeController::setLineColor10(QString color){
-    _color[9] = _colorList.indexOf(color);
-    if (_visible[9]) {
-        _plot();
-    }
-}
+#undef DEFINE_ROW_METHODS

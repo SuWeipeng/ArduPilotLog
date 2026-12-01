@@ -17,14 +17,17 @@ APLDB::APLDB()
 APLDB::~APLDB()
 {
     qCDebug(APLDB_LOG) << "APLDB::~APLDB()";
-    if(isOpen()){
-        close();
-    }
+    closeConnection();
 }
 
 void APLDB::createAPLDB(const QString &dbPath)
 {
-    _apldb = QSqlDatabase::addDatabase("QSQLITE");
+    closeConnection();
+    const QString connName = QString("APLDB_%1").arg(reinterpret_cast<quintptr>(this));
+    if (QSqlDatabase::contains(connName)) {
+        QSqlDatabase::removeDatabase(connName);
+    }
+    _apldb = QSqlDatabase::addDatabase("QSQLITE", connName);
     _apldb.setDatabaseName(dbPath);
 
     if(!_apldb.open()){
@@ -96,7 +99,7 @@ void APLDB::addToMainTable(quint8 type,
 
 void APLDB::addToSubTable(QString name, QString values)
 {
-    QSqlQuery query_insert;
+    QSqlQuery query_insert(_apldb);
 
     values = QString("%1,%2").arg(++_Number).arg(values);
     query_insert.prepare(QString("INSERT INTO %1 VALUES(%2)").arg(name, values));
@@ -185,7 +188,7 @@ qint64 APLDB::insertBatchData(const QString& tableName, const QList<QVector<QVar
 
 bool APLDB::_createSubTable(QString &name, QString &format, QString &field) const
 {
-    QSqlQuery query_create;
+    QSqlQuery query_create(_apldb);
     QString   table_field = "";
     bool      success     = false;
 
@@ -297,11 +300,14 @@ void APLDB::getFormat(quint8 &id, QString &name, QString &format)
 
 void APLDB::closeConnection()
 {
-    QString connection;
-    connection = _apldb.connectionName();
-    _apldb.close();
+    QString connection = _apldb.connectionName();
+    if (_apldb.isOpen()) {
+        _apldb.close();
+    }
     _apldb = QSqlDatabase();
-    QSqlDatabase::removeDatabase(connection);
+    if (!connection.isEmpty() && QSqlDatabase::contains(connection)) {
+        QSqlDatabase::removeDatabase(connection);
+    }
 }
 
 QString APLDB::getGroupName(QSqlDatabase &db, int i)

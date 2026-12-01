@@ -21,6 +21,7 @@ public:
 
     APLReadConf* getAPLReadConf() const { return _aplReadConf; }
     bool isDirExist(QString fullPath);
+    QString ensurePyToolDir(const QString& basePath);
 
 public slots:
     void showFile();

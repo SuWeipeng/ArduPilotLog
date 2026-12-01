@@ -118,8 +118,6 @@ void APLRead::getFileDir(const QString &file_dir)
     if(MainWindow::getMainWindow()->db().isOpen()){
         MainWindow::getMainWindow()->db().close();
     }
-    _resetDataBase();
-    APLDataCache::get_singleton()->reset();
     _file_dir.clear();
     getDatastream(file_dir);
 }
@@ -141,7 +139,10 @@ void APLRead::getDatastream(const QString &file_dir)
 
 void APLRead::calc_process(qint64 pos, qint64 size)
 {
-    int process = ((float)pos/size)*10000;
+    if (size <= 0) {
+        return;
+    }
+    int process = qBound(0, static_cast<int>((static_cast<double>(pos) / size) * 9999.0), 9999);
     MainWindow::getMainWindow()->ui().progressBar->setValue(process);
 }
 
@@ -159,7 +160,7 @@ void APLExportWorker::exportCSV(const QString &file_dir)
     if (!file_dir.isEmpty()) {
         QFileInfo fileInfo(file_dir);
         APLDataCache::get_singleton()->export_csv = true;
-        APLDataCache::get_singleton()->exportToFile(fileInfo.absolutePath() + "/" + fileInfo.baseName() + "_csv");
+        APLDataCache::get_singleton()->exportToFile(fileInfo.absolutePath() + "/" + fileInfo.completeBaseName() + "_csv");
         emit saveSuccess();
     }
 }
@@ -255,8 +256,35 @@ void APLReadWorker::_decode(const uchar* p_data, qint64 data_size)
                     continue;
                 }
 
-                // 保持原有的数据添加方式
-                _dataCache->addData(fmt.name, fmt.name+QString::number(static_cast<quint8>(*(payload_ptr + 8))), payload_ptr, static_cast<quint8>(*(payload_ptr + 8)), msg_len);
+                // 按首字段真实字节长度计算实例号字段偏移，避免硬编码 +8 在 TimeMS 或短消息上越界/误读
+                qint16 instance_id = 0;
+                if (fmt.format.size() >= 2) {
+                    const unsigned char first_fmt = static_cast<unsigned char>(fmt.format[0].toLatin1());
+                    const int inst_offset = FORMAT_CHAR_LENGTHS[first_fmt];
+                    const char inst_fmt = fmt.format[1].toLatin1();
+                    const int inst_len = FORMAT_CHAR_LENGTHS[static_cast<unsigned char>(inst_fmt)];
+                    if (inst_offset > 0 && inst_len > 0 && inst_offset + inst_len <= msg_len) {
+                        if (inst_fmt == 'B' || inst_fmt == 'M') {
+                            instance_id = static_cast<qint16>(*(payload_ptr + inst_offset));
+                        } else if (inst_fmt == 'b') {
+                            qint8 v = 0;
+                            memcpy(&v, payload_ptr + inst_offset, 1);
+                            instance_id = v;
+                        } else if (inst_fmt == 'H') {
+                            quint16 v = 0;
+                            memcpy(&v, payload_ptr + inst_offset, 2);
+                            instance_id = static_cast<qint16>(v);
+                        } else if (inst_fmt == 'h') {
+                            qint16 v = 0;
+                            memcpy(&v, payload_ptr + inst_offset, 2);
+                            instance_id = v;
+                        } else {
+                            instance_id = static_cast<qint16>(*(payload_ptr + inst_offset));
+                        }
+                    }
+                }
+
+                _dataCache->addData(fmt.name, fmt.name + QString::number(instance_id), payload_ptr, instance_id, msg_len);
                 ptr = payload_ptr + msg_len;
 
                 if (_dataCache->trim_complete) {
@@ -532,29 +560,50 @@ APLReadWorker::~APLReadWorker()
 
 void APLReadWorker::decodeLogFile(const QString &file_dir)
 {
-    QFile  file;
+    // 在工作线程内串行重置 FMT 与缓存，避免主线程 reset() 与上一次后台解码并发竞争
+    for (int i = 0; i < 256; ++i) {
+        FMT[i].id     = 0;
+        FMT[i].name   = "";
+        FMT[i].format = "";
+        FMT[i].valid  = true;
+    }
+    _dataCache->reset();
+
+    QFile file;
 
     file.setFileName(file_dir);
-    if(!file.open(QIODevice::ReadOnly))
-    {
-        qCDebug(APLREAD_LOG)<< "can not open file!";
+    if (!file.open(QIODevice::ReadOnly)) {
+        qCDebug(APLREAD_LOG) << "can not open file!";
+        emit fileOpened();
         return;
     }
 
     _fileSize = file.size();
-    uchar* fpr = file.map(0, _fileSize);
-    if(fpr){
-        _decode(fpr, _fileSize);
-
-        QFileInfo fileInfo(file_dir);
-
+    if (_fileSize <= 0) {
+        file.close();
         emit fileOpened();
-        qCDebug(APLREAD_LOG) << "All data have been read";
+        return;
+    }
 
+    bool decoded = false;
+    uchar* fpr = file.map(0, _fileSize);
+    if (fpr) {
+        _decode(fpr, _fileSize);
+        decoded = true;
         file.unmap(fpr);
+    } else {
+        QByteArray buf = file.readAll();
+        if (!buf.isEmpty()) {
+            _decode(reinterpret_cast<const uchar*>(buf.constData()), buf.size());
+            decoded = true;
+        }
     }
     file.close();
 
-    QFileInfo fileInfo(file_dir);
-    _dataCache->exportToFile(fileInfo.absolutePath() + "/" + fileInfo.baseName() + "_csv");
+    emit fileOpened();
+    if (decoded) {
+        qCDebug(APLREAD_LOG) << "All data have been read";
+        QFileInfo fileInfo(file_dir);
+        _dataCache->exportToFile(fileInfo.absolutePath() + "/" + fileInfo.completeBaseName() + "_csv");
+    }
 }
