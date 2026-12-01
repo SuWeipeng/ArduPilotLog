@@ -7,6 +7,7 @@
 #include <QDir>
 #include <QStringList>
 #include <QSqlDatabase>
+#include <QSystemTrayIcon>
 #include "ui_mainwindow.h"
 
 #include "APLLoggingCategory.h"
@@ -21,13 +22,14 @@
 Q_DECLARE_LOGGING_CATEGORY(MAIN_WINDOW_LOG)
 
 class QCheckBox;
+class APLMcpServer;
 
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
 
 public:
-    explicit MainWindow(QWidget *parent = 0);
+    explicit MainWindow(QWidget *parent = 0, bool startInTray = false);
     ~MainWindow();
 
     static bool        get_X_axis_changed()       { return _X_axis_changed; }
@@ -48,6 +50,20 @@ public:
     const QList<quint64>& get_x_us(void) { return _x_us; }
     void setSplitActionVisible(bool visible);
     void setIgnoreDBChecked(bool checked);
+    void setSplitCheckedWithoutReopen(bool checked);
+    void setSuppressSavePopup(bool suppress) { _suppressSavePopup = suppress; }
+    bool plotSeriesFromMcp(const QString& table,
+                           const QString& field,
+                           int offsetX,
+                           double offsetY,
+                           double scale,
+                           int lineStyle,
+                           int colorIdx);
+    bool loadConfFile(const QString& confPath, QString* errOut = nullptr);
+    void setViewTimeRange(double startSec, double endSec, bool rescaleY = true);
+    QByteArray capturePlotPng(int width = 1280, int height = 720);
+    APLMcpServer* mcpServer() const { return _mcpServer; }
+    void requestForceQuit();
 
     QVector<QCPScatterStyle::ScatterShape> shapes[10];
     QVector<QColor>                        colors[10];
@@ -95,6 +111,12 @@ private slots:
     void _onMouseMove(QMouseEvent *event);
     void _onMousePress(QMouseEvent *event);
     void _onTracerToggled(bool checked);
+    void _onMinimizeToTrayToggled(bool checked);
+    void _onMcpToggled(bool checked);
+    void _onTrayActivated(QSystemTrayIcon::ActivationReason reason);
+    void _toggleWindowVisibility();
+    void _copyMcpHttpConfig();
+    void _copyMcpStdioConfig();
     void _generatePyDB(bool checked);
     void _generatePyCSV(bool checked);
 
@@ -137,7 +159,19 @@ private:
     QMap<QString, QAction*>         _mapName2Action;
     QAction*                        _splitAction;
     QCheckBox*                      _ignoreDBCheckBox;
+    QAction*                        _minimizeToTrayAction;
+    QAction*                        _mcpEnabledAction;
+    QAction*                        _trayMcpAction;
+    QSystemTrayIcon*                _trayIcon;
+    QMenu*                          _trayMenu;
+    APLMcpServer*                   _mcpServer;
+    bool                            _minimizeToTray;
+    bool                            _trayHintShown;
+    bool                            _forceQuit;
+    bool                            _suppressSavePopup;
 
+    void _setupSystemTray(void);
+    void _updateMcpUiState(void);
     void _buildCommonWidgets(void);
     void _showDockWidget(const QString &name, bool show);
     bool _createInnerDockWidget(const QString& widgetName);

@@ -9,11 +9,16 @@
 #include <QWidgetAction>
 #include <QCheckBox>
 #include <QSignalBlocker>
+#include <QBuffer>
+#include <QClipboard>
+#include <QCoreApplication>
+#include <QIcon>
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
 #include "src/APLRead.h"
 #include "src/APLReadConf.h"
 #include "src/APLDataCache.h"
+#include "src/APLMcpServer.h"
 #include "src/DataAnalyze.h"
 #include "src/DataAnalyzeController.h"
 
@@ -33,7 +38,7 @@ enum DockWidgetTypes {
     DATA_ANALYZE
 };
 
-MainWindow::MainWindow(QWidget *parent)
+MainWindow::MainWindow(QWidget *parent, bool startInTray)
     : QMainWindow(parent)
     , x_unit(0)
     , _dialog(new Dialog)
@@ -54,6 +59,16 @@ MainWindow::MainWindow(QWidget *parent)
     , _color_idx(-1)
     , _splitAction(nullptr)
     , _ignoreDBCheckBox(nullptr)
+    , _minimizeToTrayAction(nullptr)
+    , _mcpEnabledAction(nullptr)
+    , _trayMcpAction(nullptr)
+    , _trayIcon(nullptr)
+    , _trayMenu(nullptr)
+    , _mcpServer(nullptr)
+    , _minimizeToTray(false)
+    , _trayHintShown(false)
+    , _forceQuit(false)
+    , _suppressSavePopup(false)
 {
     qmlRegisterType<DataAnalyzeController>("ArduPilotLog.Controllers", 1, 0, "DataAnalyzeController");
 
@@ -198,6 +213,31 @@ MainWindow::MainWindow(QWidget *parent)
         colors[i] << QColor(205, 149, 12);  // Gold
     }
 
+    // ==================== Tools 菜单：托盘常驻与本地 MCP 开关 ====================
+    _minimizeToTray = _dialog->get_minimize_to_tray();
+    _ui.menuTools->addSeparator();
+
+    _minimizeToTrayAction = new QAction("Minimize to Tray", this);
+    _minimizeToTrayAction->setCheckable(true);
+    _minimizeToTrayAction->setChecked(_minimizeToTray);
+    _ui.menuTools->addAction(_minimizeToTrayAction);
+    connect(_minimizeToTrayAction, &QAction::toggled, this, &MainWindow::_onMinimizeToTrayToggled);
+
+    _mcpEnabledAction = new QAction("Enable MCP Server", this);
+    _mcpEnabledAction->setCheckable(true);
+    _mcpEnabledAction->setChecked(false);
+    _ui.menuTools->addAction(_mcpEnabledAction);
+    connect(_mcpEnabledAction, &QAction::toggled, this, &MainWindow::_onMcpToggled);
+
+    _mcpServer = new APLMcpServer(this, this);
+    _setupSystemTray();
+
+    if (_dialog->get_mcp_enabled()) {
+        _mcpEnabledAction->setChecked(true);
+    } else {
+        _updateMcpUiState();
+    }
+
     connect(_ui.actionOpenArduPilotLog,  &QAction::triggered, _dialog, &Dialog::showFile);
     connect(_ui.actionLoad,  &QAction::triggered, _dialog_load, &DialogLoad::showFile);
     connect(_ui.actionLoadPy,  &QAction::triggered, _dialog_python, &DialogPython::showFile);
@@ -211,11 +251,19 @@ MainWindow::MainWindow(QWidget *parent)
     connect(_dialog_load->getAPLReadConf(),  &APLReadConf::fileOpened, this, &MainWindow::_confOpenedTrigger);
     connect(_dialog,  &Dialog::saveSuccess, this, &MainWindow::_saveSuccessMessage);
     connect(_dialog->getAPLRead()->export_worker,  &APLExportWorker::saveSuccess, this, &MainWindow::_saveSuccessMessage);
-    emit(_ui.actionOpenArduPilotLog->triggered());
+    if (!startInTray) {
+        emit(_ui.actionOpenArduPilotLog->triggered());
+    }
 }
 
 MainWindow::~MainWindow()
 {
+    if (_mcpServer) {
+        _mcpServer->stop();
+    }
+    if (_trayIcon) {
+        _trayIcon->hide();
+    }
     delete _dialog;
     delete _dialog_load;
     delete _dialog_python;
@@ -225,6 +273,30 @@ MainWindow::~MainWindow()
 
 void MainWindow::closeEvent(QCloseEvent * event)
 {
+    if (!_forceQuit && _minimizeToTray && _trayIcon && _trayIcon->isVisible()) {
+        for (int i = 0, end = ARRAY_SIZE(rgDockWidgetNames); i < end; i++) {
+            const char* pDockWidgetName = rgDockWidgetNames[i];
+            if (_mapName2DockWidget[pDockWidgetName] && _mapName2DockWidget[pDockWidgetName]->isVisible()) {
+                _mapName2DockWidget[pDockWidgetName]->hide();
+            }
+        }
+        hide();
+        event->ignore();
+        if (!_trayHintShown) {
+            _trayHintShown = true;
+            _trayIcon->showMessage(tr("ArduPilotLog"),
+                                   tr("Minimized to system tray. Double-click the tray icon to restore, or right-click to quit."),
+                                   QSystemTrayIcon::Information, 2500);
+        }
+        return;
+    }
+
+    if (_mcpServer) {
+        _mcpServer->stop();
+    }
+    if (_trayIcon) {
+        _trayIcon->hide();
+    }
     for (int i = 0, end = ARRAY_SIZE(rgDockWidgetNames); i < end; i++) {
         const char* pDockWidgetName = rgDockWidgetNames[i];
         if(_mapName2DockWidget[pDockWidgetName]){
@@ -233,7 +305,183 @@ void MainWindow::closeEvent(QCloseEvent * event)
             }
         }
     }
-    QWidget::closeEvent(event);
+    QMainWindow::closeEvent(event);
+    qApp->quit();
+}
+
+void MainWindow::_setupSystemTray(void)
+{
+    if (!QSystemTrayIcon::isSystemTrayAvailable()) {
+        return;
+    }
+
+    _trayMenu = new QMenu(this);
+
+    QAction* toggleWinAct = _trayMenu->addAction(tr("Show / Hide Window"));
+    connect(toggleWinAct, &QAction::triggered, this, &MainWindow::_toggleWindowVisibility);
+
+    QAction* openLogAct = _trayMenu->addAction(tr("Open ArduPilotLog..."));
+    connect(openLogAct, &QAction::triggered, this, [this]() {
+        if (!isVisible()) {
+            showNormal();
+            raise();
+            activateWindow();
+        }
+        _ui.actionOpenArduPilotLog->trigger();
+    });
+
+    _trayMenu->addSeparator();
+
+    _trayMcpAction = new QAction(tr("Enable MCP Server"), this);
+    _trayMcpAction->setCheckable(true);
+    _trayMcpAction->setChecked(false);
+    _trayMenu->addAction(_trayMcpAction);
+    connect(_trayMcpAction, &QAction::toggled, this, [this](bool checked) {
+        if (_mcpEnabledAction && _mcpEnabledAction->isChecked() != checked) {
+            _mcpEnabledAction->setChecked(checked);
+        }
+    });
+
+    QAction* copyHttpAct = _trayMenu->addAction(tr("Copy MCP Config (HTTP)"));
+    connect(copyHttpAct, &QAction::triggered, this, &MainWindow::_copyMcpHttpConfig);
+
+    QAction* copyStdioAct = _trayMenu->addAction(tr("Copy MCP Config (stdio bridge)"));
+    connect(copyStdioAct, &QAction::triggered, this, &MainWindow::_copyMcpStdioConfig);
+
+    _trayMenu->addSeparator();
+
+    QAction* quitAct = _trayMenu->addAction(tr("Quit"));
+    connect(quitAct, &QAction::triggered, this, &MainWindow::requestForceQuit);
+
+    _trayIcon = new QSystemTrayIcon(QIcon(":/res/resources/icons/a05.ico"), this);
+    _trayIcon->setContextMenu(_trayMenu);
+    connect(_trayIcon, &QSystemTrayIcon::activated, this, &MainWindow::_onTrayActivated);
+    _trayIcon->show();
+}
+
+void MainWindow::_updateMcpUiState(void)
+{
+    const bool running = _mcpServer && _mcpServer->isRunning();
+    const int port = running ? _mcpServer->port() : _dialog->get_mcp_port();
+    const QString label = running
+                              ? QString("Enable MCP Server (127.0.0.1:%1)").arg(port)
+                              : QString("Enable MCP Server (127.0.0.1:%1 - Stopped)").arg(port);
+
+    if (_mcpEnabledAction) {
+        QSignalBlocker blocker(_mcpEnabledAction);
+        _mcpEnabledAction->setChecked(running);
+        _mcpEnabledAction->setText(label);
+    }
+    if (_trayMcpAction) {
+        QSignalBlocker blocker(_trayMcpAction);
+        _trayMcpAction->setChecked(running);
+        _trayMcpAction->setText(label);
+    }
+    if (_trayIcon) {
+        _trayIcon->setToolTip(running
+                                  ? QString("ArduPilotLog - MCP Running (%1)").arg(_mcpServer->endpointUrl())
+                                  : QString("ArduPilotLog"));
+    }
+}
+
+void MainWindow::_onMinimizeToTrayToggled(bool checked)
+{
+    _minimizeToTray = checked;
+    _dialog->setMinimizeToTray(checked);
+}
+
+void MainWindow::_onMcpToggled(bool checked)
+{
+    if (!_mcpServer) return;
+
+    if (checked) {
+        QString err;
+        if (!_mcpServer->start(_dialog->get_mcp_port(), &err)) {
+            _updateMcpUiState();
+            _dialog->setMcpEnabled(false);
+            QMessageBox::warning(this, tr("MCP Server Error"),
+                                 tr("Failed to start MCP Server on 127.0.0.1:%1:\n%2")
+                                     .arg(_dialog->get_mcp_port())
+                                     .arg(err));
+            return;
+        }
+        _dialog->setMcpEnabled(true);
+    } else {
+        _mcpServer->stop();
+        _dialog->setMcpEnabled(false);
+    }
+    _updateMcpUiState();
+}
+
+void MainWindow::_onTrayActivated(QSystemTrayIcon::ActivationReason reason)
+{
+    if (reason == QSystemTrayIcon::DoubleClick || reason == QSystemTrayIcon::Trigger) {
+        showNormal();
+        raise();
+        activateWindow();
+    }
+}
+
+void MainWindow::_toggleWindowVisibility()
+{
+    if (isVisible() && !isMinimized()) {
+        hide();
+    } else {
+        showNormal();
+        raise();
+        activateWindow();
+    }
+}
+
+void MainWindow::_copyMcpHttpConfig()
+{
+    const int port = (_mcpServer && _mcpServer->isRunning()) ? _mcpServer->port() : _dialog->get_mcp_port();
+    const QString cfg = QString(
+        "{\n"
+        "  \"mcpServers\": {\n"
+        "    \"ardupilotlog\": {\n"
+        "      \"type\": \"streamableHttp\",\n"
+        "      \"url\": \"http://127.0.0.1:%1/mcp\"\n"
+        "    }\n"
+        "  }\n"
+        "}").arg(port);
+    if (QClipboard* cb = QGuiApplication::clipboard()) {
+        cb->setText(cfg);
+    }
+    if (_trayIcon && _trayIcon->isVisible()) {
+        _trayIcon->showMessage(tr("ArduPilotLog MCP"),
+                               tr("Copied Streamable HTTP MCP config (port %1) to clipboard.").arg(port),
+                               QSystemTrayIcon::Information, 2000);
+    }
+}
+
+void MainWindow::_copyMcpStdioConfig()
+{
+    const int port = (_mcpServer && _mcpServer->isRunning()) ? _mcpServer->port() : _dialog->get_mcp_port();
+    const QString exePath = QDir::fromNativeSeparators(QCoreApplication::applicationFilePath());
+    const QString cfg = QString(
+        "{\n"
+        "  \"mcpServers\": {\n"
+        "    \"ardupilotlog\": {\n"
+        "      \"command\": \"%1\",\n"
+        "      \"args\": [\"--mcp-bridge\", \"--port\", \"%2\"]\n"
+        "    }\n"
+        "  }\n"
+        "}").arg(exePath).arg(port);
+    if (QClipboard* cb = QGuiApplication::clipboard()) {
+        cb->setText(cfg);
+    }
+    if (_trayIcon && _trayIcon->isVisible()) {
+        _trayIcon->showMessage(tr("ArduPilotLog MCP"),
+                               tr("Copied stdio bridge MCP config (port %1) to clipboard.").arg(port),
+                               QSystemTrayIcon::Information, 2000);
+    }
+}
+
+void MainWindow::requestForceQuit()
+{
+    _forceQuit = true;
+    close();
 }
 
 void MainWindow::_buildCommonWidgets(void)
@@ -313,6 +561,120 @@ void MainWindow::setIgnoreDBChecked(bool checked)
         QSignalBlocker blocker(_ignoreDBCheckBox);
         _ignoreDBCheckBox->setChecked(checked);
     }
+}
+
+void MainWindow::setSplitCheckedWithoutReopen(bool checked)
+{
+    if (_splitAction) {
+        QSignalBlocker blocker(_splitAction);
+        _splitAction->setChecked(checked);
+    }
+    QVariantMap updates;
+    updates.insert(QStringLiteral("table_split"), checked);
+    _dialog->_updateSettingsJson(updates);
+}
+
+bool MainWindow::plotSeriesFromMcp(const QString& table,
+                                   const QString& field,
+                                   int offsetX,
+                                   double offsetY,
+                                   double scale,
+                                   int lineStyle,
+                                   int colorIdx)
+{
+    if (!_findTable(table)) {
+        return false;
+    }
+    if (!_dialog->get_csv_mode() && !_findField(table, field)) {
+        return false;
+    }
+    if (_dialog->get_csv_mode() && !getFieldList(table).contains(field)) {
+        return false;
+    }
+
+    const int beforeCount = _ui.customPlot->graphCount();
+    const bool useExplicitColor = (colorIdx >= 0 && colorIdx < colors[0].size());
+    const bool prevConfPlot = _conf_plot;
+    if (useExplicitColor) {
+        _conf_plot = true;
+    }
+    plotGraph(table, field, offsetX, offsetY, scale, lineStyle,
+              useExplicitColor ? colorIdx : 0, true, true);
+    _conf_plot = prevConfPlot;
+    return _ui.customPlot->graphCount() > beforeCount;
+}
+
+bool MainWindow::loadConfFile(const QString& confPath, QString* errOut)
+{
+    if (confPath.isEmpty()) {
+        if (errOut) *errOut = QStringLiteral("conf path is empty.");
+        return false;
+    }
+    QFile file(confPath);
+    if (!file.exists() || !file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        if (errOut) *errOut = QStringLiteral("Cannot open .conf file: ") + confPath;
+        return false;
+    }
+
+    QStringList lines;
+    QTextStream in(&file);
+    while (!in.atEnd()) {
+        const QString line = in.readLine().trimmed();
+        if (line.isEmpty() || line.startsWith('#')) {
+            continue;
+        }
+        lines << line;
+    }
+    file.close();
+
+    _conf = lines;
+    _conf_plot = true;
+    clear_alreadyPloted();
+    plotConf(_conf);
+    return true;
+}
+
+void MainWindow::setViewTimeRange(double startSec, double endSec, bool rescaleY)
+{
+    QCustomPlot* cp = _ui.customPlot;
+    cp->xAxis->setRange(startSec, endSec);
+
+    if (rescaleY && cp->graphCount() > 0) {
+        bool foundAny = false;
+        double minY = 1e300;
+        double maxY = -1e300;
+        for (int i = 0; i < cp->graphCount(); ++i) {
+            QCPGraph* g = cp->graph(i);
+            if (!g || !g->visible()) continue;
+            auto data = g->data();
+            for (auto it = data->findBegin(startSec); it != data->findEnd(endSec); ++it) {
+                if (it->key < startSec || it->key > endSec) continue;
+                if (it->value < minY) minY = it->value;
+                if (it->value > maxY) maxY = it->value;
+                foundAny = true;
+            }
+        }
+        if (foundAny) {
+            double margin = (maxY - minY) * 0.05;
+            if (margin <= 0.0) margin = 1.0;
+            cp->yAxis->setRange(minY - margin, maxY + margin);
+        } else {
+            cp->yAxis->rescale();
+        }
+    }
+    cp->replot();
+}
+
+QByteArray MainWindow::capturePlotPng(int width, int height)
+{
+    QPixmap pixmap = _ui.customPlot->toPixmap(width, height);
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    if (buffer.open(QIODevice::WriteOnly)) {
+        pixmap.save(&buffer, "PNG");
+        buffer.close();
+    }
+    return bytes;
 }
 
 void MainWindow::_fileOpenedTrigger()
@@ -614,6 +976,9 @@ void MainWindow::on_customPlot_customContextMenuRequested()
 }
 
 void MainWindow::_saveSuccessMessage(){
+    if (_suppressSavePopup) {
+        return;
+    }
     QMessageBox::information(this,tr("Information"),tr("Save success"));
 }
 

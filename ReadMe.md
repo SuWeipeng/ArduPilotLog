@@ -23,7 +23,8 @@ APLDataCache (In-memory binary row cache, optional Split Table / Filter / Trim)
    ├──► .conf Script Plotting (Reusable recipes + horizontal reference lines)
    ├──► Export *.db (SQLite database: maintable + per-message sub-tables)
    ├──► Export *.csv (<log>_csv/*.csv + metadata.json)
-   └──► Generate & Run Python Scripts (PyTool/ + utilities/LogDBParser & LogCSVParser)
+   ├──► Generate & Run Python Scripts (PyTool/ + utilities/LogDBParser & LogCSVParser)
+   └──► System Tray + Built-in Local MCP Server (127.0.0.1:28765/mcp & --mcp-bridge)
 ```
 
 ---
@@ -132,6 +133,52 @@ IMU.AccX.0.1(0.2, 0, 101070)
 
 ---
 
+### 5. System Tray Residency & Local MCP Server (AI Integration)
+
+ArduPilotLog can reside in the system tray (bottom-right taskbar) and run a built-in **local MCP (Model Context Protocol) server** bound strictly to `127.0.0.1`, enabling local AI assistants (Antigravity, Cursor, Claude Code, Windsurf, Cline, Claude Desktop, etc.) to inspect loaded logs, plot curves in the live window, capture PNG charts, trim, and export data.
+
+#### Enabling System Tray & MCP
+- **`Tools → Minimize to Tray`** (`settings.json`: `"minimize_to_tray": true`): clicking the window close button (`×`) hides ArduPilotLog to the system tray instead of exiting. Double-click the tray icon to restore; right-click → **Quit** to exit completely.
+- **`Tools → Enable MCP Server`** (also in the tray context menu; `settings.json`: `"mcp_enabled": true`, `"mcp_port": 28765`): starts the local Streamable HTTP MCP server at `http://127.0.0.1:28765/mcp` (health check at `GET /health`).
+- **Silent Tray Startup**: launch with `ArduPilotLog.exe --tray` to start directly in the system tray without popping up the Open File dialog.
+
+#### Connecting Your AI Client
+Right-click the system tray icon and choose **`Copy MCP Config (HTTP)`** or **`Copy MCP Config (stdio bridge)`**, or paste manually:
+
+- **Streamable HTTP** (recommended — Cherry Studio, Antigravity, Cursor, Claude Code, Windsurf, Cline, VS Code):
+  ```json
+  {
+    "mcpServers": {
+      "ardupilotlog": {
+        "type": "streamableHttp",
+        "url": "http://127.0.0.1:28765/mcp"
+      }
+    }
+  }
+  ```
+- **stdio Bridge** (for stdio-only clients such as Claude Desktop — uses the same single executable, no extra binary):
+  ```json
+  {
+    "mcpServers": {
+      "ardupilotlog": {
+        "command": "D:/path/to/ArduPilotLog.exe",
+        "args": ["--mcp-bridge", "--port", "28765"]
+      }
+    }
+  }
+  ```
+
+#### Built-in MCP Tools (15 Tools)
+
+| Category | Tools |
+|---|---|
+| **Log & Schema** | `get_status`, `open_log`, `list_tables`, `get_table_fields` (includes `c/C/e/E` `/100.0` notes) |
+| **Direct Data Queries** | `get_params` (`PARM` search + in-flight change detection), `get_events` (`MSG`/`MODE`/`EV` timeline), `query_series` (exact stats + downsampled points) |
+| **Live Plot & Vision** | `plot_fields`, `load_conf`, `set_time_range`, `clear_plot`, `capture_plot` (returns PNG as MCP `image` block) |
+| **Trim & Export** | `trim_log`, `export_db`, `export_csv` |
+
+---
+
 ## Binary Log Decoding Rules (Important!)
 
 > [!IMPORTANT]
@@ -182,7 +229,10 @@ Auto-created on first run and updated cleanly via `QJsonDocument`:
     "trim_to": 0,
     "filter_file": null,
     "python_path": "C:/ProgramData/anaconda3/python.exe",
-    "python_ingnore_db": false
+    "python_ingnore_db": false,
+    "minimize_to_tray": false,
+    "mcp_enabled": false,
+    "mcp_port": 28765
 }
 ```
 
@@ -195,6 +245,9 @@ Auto-created on first run and updated cleanly via `QJsonDocument`:
 | `filter_file` | string \| null | `null` | Path to message filter JSON (e.g., `"settings_filter.json"`). `null` disables filtering. |
 | `python_path` | string \| null | `null` | Path to Python executable used by `File → Load *.py`. |
 | `python_ingnore_db` | bool | `false` | Mirrors `File → Python Ignore *.db` (key spelling kept for backward compatibility). |
+| `minimize_to_tray` | bool | `false` | Mirrors `Tools → Minimize to Tray`. Hides window to system tray on close. |
+| `mcp_enabled` | bool | `false` | Mirrors `Tools → Enable MCP Server`. Auto-starts local MCP server on launch when `true`. |
+| `mcp_port` | int | `28765` | Localhost (`127.0.0.1`) port for the built-in Streamable HTTP MCP server (`1024`–`65535`). |
 
 ### `settings_filter.json` (Optional Message Filter)
 Supports `//` single-line and `/* */` block comments. Auto-created if `filter_file` points to a non-existent path:

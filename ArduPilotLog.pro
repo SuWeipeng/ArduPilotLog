@@ -4,7 +4,7 @@
 #
 #-------------------------------------------------
 
-QT       += core gui sql qml quick quickwidgets widgets printsupport
+QT       += core gui network sql qml quick quickwidgets widgets printsupport
 
 include(APLCommon.pri)
 
@@ -58,6 +58,8 @@ SOURCES += \
     src/APLDataCache.cpp \
     src/PythonExporter.cpp \
     src/PythonExporterCSV.cpp \
+    src/APLMcpServer.cpp \
+    src/APLMcpBridge.cpp \
 
 HEADERS += \
         mainwindow.h \
@@ -77,6 +79,8 @@ HEADERS += \
     src/APLDataCache.h \
     src/PythonExporter.h \
     src/PythonExporterCSV.h \
+    src/APLMcpServer.h \
+    src/APLMcpBridge.h \
 
 FORMS += \
         mainwindow.ui \

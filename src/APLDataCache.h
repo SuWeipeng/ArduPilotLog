@@ -56,6 +56,10 @@ public:
     const QMap<QString, MessageData>& getStore() const { return _store; }
     const QMap<QString, QList<QByteArray>>& getBinaryStore() const { return _binary_store; }
     QVector<QVariant> parseBinaryData(const QByteArray& data, const QByteArray& format) const;
+    QString getTableFormat(const QString& table) const;
+    QStringList getTableHeaders(const QString& table) const;
+    int getRowCount(const QString& table) const;
+    QList<QVector<QVariant>> getParsedRows(const QString& table, int offset = 0, int limit = -1) const;
     void reset();
     bool isEmpty(const QString& tableName) const { return !_binary_store.contains(tableName); }
     // 返回拆分表（如 "BARO0"）的基名（"BARO"）；只信任拆分时的精确记录，

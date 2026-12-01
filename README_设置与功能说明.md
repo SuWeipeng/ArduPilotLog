@@ -25,7 +25,10 @@ ArduPilotLog 是一个 ArduPilot 飞行日志（`*.bin` / `*.csv`）绘图分析
     "trim_to": 0,
     "filter_file": null,
     "python_path": "C:/ProgramData/anaconda3/python.exe",
-    "python_ingnore_db": false
+    "python_ingnore_db": false,
+    "minimize_to_tray": false,
+    "mcp_enabled": false,
+    "mcp_port": 28765
 }
 ```
 
@@ -34,11 +37,14 @@ ArduPilotLog 是一个 ArduPilot 飞行日志（`*.bin` / `*.csv`）绘图分析
 | `opendir` | string | `"D:/Log"` | 打开日志对话框的**初始目录**（不存在时回退到桌面）。 |
 | `table_split` | bool | `false` | **按实例拆分消息表**。为 `true` 时，凡第二个字段是实例字段（`I`/`Instance`/`C`/`IMU`/`Type`/`Id`，`EV`/`MULT`/`UNIT` 除外）的消息，不再合并进一张表，而是按实例值拆成独立子表（内部表名 = 消息名+实例号，如 `IMU` → `IMU0`、`IMU1`）。左侧消息树按**原始消息名 → 实例号 → 字段**分组显示（如 `BARO` 下挂 `0`、`1`），原名保持不变；图例与导出仍使用 `表名+实例号`（图例 `BARO0.Alt`、DB/CSV 表名 `BARO0`、Python 脚本 `getData("BARO0",...)`）。对应 Tools 菜单 "Split Table"，切换后会清空树和图并**重新解析日志**。 |
 | `save_csv` | bool | `false` | 解析完 `.bin` 后**自动导出 CSV**：在日志同目录生成 `<日志名>_csv/` 文件夹，内含每个消息一个 `<消息名>.csv` 和一份 `metadata.json`（消息格式定义）。 |
-| `trim_from` | int | `0` | **裁剪起点（TimeUS，微秒）**。与 `trim_to` 一起生效：仅当 `trim_from < trim_to` 时启用裁剪，解码时丢弃第一条字段（时间戳）不在 `[trim_from, trim_to]` 内的数据行；`PARM`、`FMTU` 两类消息豁免（始终保留）；时间超过 `trim_to` 后置 `trim_complete` 提前结束解码。 |
+| `trim_from` | int | `0` | **裁剪起点（TimeUS，微秒）**。与 `trim_to` 一起生效：仅当 `trim_from < trim_to` 时启用裁剪，解码时丢弃第一条字段（时间戳）不在 `[trim_from, trim_to]` 内的数据行；`PARM`、`FMTU`、`UNIT`、`MULT` 消息豁免（始终保留）；时间超过 `trim_to` 后置 `trim_complete` 提前结束解码。 |
 | `trim_to` | int | `0` | **裁剪终点（TimeUS，微秒）**，见上。 |
 | `filter_file` | string/null | `null` | **过滤规则文件路径**（通常指向 `settings_filter.json`，见下一节）。为 `null` 或缺省时过滤模式置 `-1`，即**不过滤**。 |
 | `python_path` | string/null | `null` | **Python 解释器路径**，用于 "Load *.py" 运行分析脚本。加载时会检查该文件是否存在，不存在则清空并提示 "Invalid python_path."。 |
 | `python_ingnore_db` | bool | `false` | **Python 忽略 .db**（键名原文如此，对应 File 菜单复选框 "Python Ignore *.db"）。为 `true` 时，"Generate .py" 生成的是基于 `LogCSVParser` 的脚本（直接解析 CSV/日志），否则生成基于 `LogDBParser` 的脚本（读取已导出的 `.db`）。 |
+| `minimize_to_tray` | bool | `false` | **关闭最小化到托盘**（对应 Tools 菜单 "Minimize to Tray"）。开启后点击右上角关闭按钮将窗口隐藏到系统托盘，可通过托盘右键菜单退出。 |
+| `mcp_enabled` | bool | `false` | **启用本地 MCP Server**（对应 Tools 菜单与托盘右键菜单 "Enable MCP Server"）。启动内置 `127.0.0.1:<mcp_port>/mcp` Streamable HTTP MCP 服务。 |
+| `mcp_port` | int | `28765` | **本地 MCP 监听端口**（范围 `1024`~`65535`，仅绑定 `127.0.0.1`）。 |
 
 注意：`trim()` / `split()` / `ignore_db()` 通过 `QJsonDocument` 读写并更新对应键值，会保留其他配置项和标准缩进格式。
 

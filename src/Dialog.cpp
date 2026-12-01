@@ -551,7 +551,10 @@ void Dialog::loadSettings()
     "trim_to": 0,
     "filter_file": null,
     "python_path": null,
-    "python_ingnore_db": false
+    "python_ingnore_db": false,
+    "minimize_to_tray": false,
+    "mcp_enabled": false,
+    "mcp_port": 28765
 })";
 
         // 打开文件进行写入
@@ -710,6 +713,26 @@ void Dialog::loadSettings()
     } else {
         _python_ingnore_db = false;
     }
+
+    if (jsonObj.contains("minimize_to_tray") && jsonObj["minimize_to_tray"].isBool()) {
+        _minimize_to_tray = jsonObj["minimize_to_tray"].toBool();
+    } else {
+        _minimize_to_tray = false;
+    }
+
+    if (jsonObj.contains("mcp_enabled") && jsonObj["mcp_enabled"].isBool()) {
+        _mcp_enabled = jsonObj["mcp_enabled"].toBool();
+    } else {
+        _mcp_enabled = false;
+    }
+
+    if (jsonObj.contains("mcp_port") && jsonObj["mcp_port"].isDouble()) {
+        const int port = jsonObj["mcp_port"].toInt(28765);
+        _mcp_port = (port >= 1024 && port <= 65535) ? port : 28765;
+    } else {
+        _mcp_port = 28765;
+    }
+
     emit settingsLoaded(jsonObj);
 }
 
@@ -731,17 +754,33 @@ void Dialog::showFile()
         return;
     }
 
-    QFileInfo fileInfo(logdir);
+    openLogFile(logdir);
+}
+
+bool Dialog::openLogFile(const QString& filePath, QString* errOut)
+{
+    if (filePath.isEmpty()) {
+        if (errOut) *errOut = QStringLiteral("File path is empty.");
+        return false;
+    }
+
+    QFileInfo fileInfo(filePath);
+    if (!fileInfo.exists() || !fileInfo.isFile()) {
+        if (errOut) *errOut = QStringLiteral("File does not exist: %1").arg(filePath);
+        return false;
+    }
+
     QString suffix = fileInfo.suffix().toLower();
     if (suffix != QLatin1String("csv") && suffix != QLatin1String("bin")) {
-        return;
+        if (errOut) *errOut = QStringLiteral("Unsupported file extension '.%1'. Expected .bin or .csv.").arg(suffix);
+        return false;
     }
 
     MainWindow* mainWin = MainWindow::getMainWindow();
     mainWin->ui().treeWidget->clear();
     mainWin->clearGraph();
 
-    _logdir = logdir;
+    _logdir = fileInfo.absoluteFilePath();
     loadSettings();
 
     _csv_mode = false;
@@ -762,7 +801,7 @@ void Dialog::showFile()
         mainWin->ui().actionSaveDBFile->setVisible(false);
         mainWin->ui().actionTrim->setVisible(false);
         mainWin->setSplitActionVisible(false);
-        mainWin->setWindowTitle(QString("ArduPilotLog ").append(logdir));
+        mainWin->setWindowTitle(QString("ArduPilotLog ").append(_logdir));
 
         QString baseName = fileInfo.completeBaseName();
         QString dirPath = fileInfo.absolutePath();
@@ -777,6 +816,7 @@ void Dialog::showFile()
         emit _qfiledialog->fileSelected(_logdir);
         qCDebug(DIALOG_LOG) << _logdir;
     }
+    return true;
 }
 
 QStringList Dialog::got_csvFieldData(const QString& fileName, const QString& fieldName) const
@@ -795,14 +835,13 @@ QMap<QString, QStringList> Dialog::got_csvMultipleFieldData(const QString& fileN
     return processor.getMultipleColumnsData(fileName, fieldNames);
 }
 
-void Dialog::saveFile()
+QString Dialog::defaultDbExportPath() const
 {
     if (_aplRead->getFileName().isEmpty()) {
-        return;
+        return QString();
     }
 
     QString file_name = QFileInfo(_aplRead->getFileName()).completeBaseName();
-    QString suffix = ".db";
     if (_filter_file.length() > 0) {
         file_name.append("_");
         file_name.append(QFileInfo(_filter_file).completeBaseName());
@@ -811,18 +850,95 @@ void Dialog::saveFile()
     if (_trim_from < _trim_to) {
         file_name.append("_trim");
     }
-    file_name.append(suffix);
+    file_name.append(".db");
+    return QString("%1/%2").arg(_aplRead->getFilePath(), file_name);
+}
+
+bool Dialog::exportDbToPath(const QString& dbPath, QString* errOut)
+{
+    if (_csv_mode) {
+        if (errOut) *errOut = QStringLiteral("Cannot export .db while in CSV mode.");
+        return false;
+    }
+    if (_aplRead->getFileName().isEmpty() || APLDataCache::get_singleton()->getTableNum() == 0) {
+        if (errOut) *errOut = QStringLiteral("No binary log is currently loaded.");
+        return false;
+    }
+
+    const QString target = dbPath.isEmpty() ? defaultDbExportPath() : dbPath;
+    if (target.isEmpty()) {
+        if (errOut) *errOut = QStringLiteral("Invalid target .db path.");
+        return false;
+    }
+
+    _db_name = target;
+    ignore_db(false);
+    MainWindow::getMainWindow()->setIgnoreDBChecked(_python_ingnore_db);
+    MainWindow::getMainWindow()->ui().progressBar->setValue(0);
+    MainWindow::getMainWindow()->ui().progressBar->setVisible(true);
+    emit saveAsStart(target);
+    return true;
+}
+
+bool Dialog::exportCsvNow(QString* errOut)
+{
+    if (_csv_mode) {
+        if (errOut) *errOut = QStringLiteral("Already in CSV mode.");
+        return false;
+    }
+    if (_aplRead->getFileName().isEmpty() || APLDataCache::get_singleton()->getTableNum() == 0) {
+        if (errOut) *errOut = QStringLiteral("No binary log is currently loaded.");
+        return false;
+    }
+
+    _aplRead->exportCSV();
+    return true;
+}
+
+bool Dialog::trimRange(quint64 from, quint64 to, QString* errOut)
+{
+    if (_csv_mode) {
+        if (errOut) *errOut = QStringLiteral("Trim is not available in CSV mode.");
+        return false;
+    }
+    if (_logdir.isEmpty()) {
+        if (errOut) *errOut = QStringLiteral("No binary log is currently loaded.");
+        return false;
+    }
+    if (from > 0 && to > 0 && from >= to) {
+        if (errOut) *errOut = QStringLiteral("start_raw must be less than end_raw (or both 0 to clear trim).");
+        return false;
+    }
+
+    _trim_from = (from < to) ? from : 0;
+    _trim_to   = (from < to) ? to   : 0;
+    if (_trim_from == 0 && _trim_to == 0) {
+        _db_name.clear();
+    }
+
+    QVariantMap updates;
+    updates.insert("trim_from", static_cast<qint64>(_trim_from));
+    updates.insert("trim_to", static_cast<qint64>(_trim_to));
+    _updateSettingsJson(updates);
+
+    MainWindow::getMainWindow()->ui().treeWidget->clear();
+    MainWindow::getMainWindow()->clearGraph();
+    emit _qfiledialog->fileSelected(_logdir);
+    return true;
+}
+
+void Dialog::saveFile()
+{
+    if (_aplRead->getFileName().isEmpty()) {
+        return;
+    }
+
     QString dbdir = _qfiledialog->getSaveFileName(this
                                                   ,"Save as DB file"
-                                                  ,QString("%1/%2").arg(_aplRead->getFilePath(), file_name)
+                                                  ,defaultDbExportPath()
                                                   ,"DB files(*.db)");
     if (!dbdir.isEmpty()) {
-        _db_name = dbdir;
-        ignore_db(false);
-        MainWindow::getMainWindow()->setIgnoreDBChecked(_python_ingnore_db);
-        MainWindow::getMainWindow()->ui().progressBar->setValue(0);
-        MainWindow::getMainWindow()->ui().progressBar->setVisible(true);
-        emit saveAsStart(dbdir);
+        exportDbToPath(dbdir);
     }
 }
 
@@ -905,5 +1021,19 @@ void Dialog::ignore_db(bool checked)
 {
     QVariantMap updates;
     updates.insert("python_ingnore_db", checked);
+    _updateSettingsJson(updates);
+}
+
+void Dialog::setMinimizeToTray(bool enabled)
+{
+    QVariantMap updates;
+    updates.insert("minimize_to_tray", enabled);
+    _updateSettingsJson(updates);
+}
+
+void Dialog::setMcpEnabled(bool enabled)
+{
+    QVariantMap updates;
+    updates.insert("mcp_enabled", enabled);
     _updateSettingsJson(updates);
 }

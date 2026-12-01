@@ -473,6 +473,49 @@ int APLDataCache::getLen(QString table, QString field)
     return _binary_store.value(table).size();
 }
 
+QString APLDataCache::getTableFormat(const QString& table) const
+{
+    if (!_store.contains(table)) {
+        return QString();
+    }
+    return _store.value(table).format;
+}
+
+QStringList APLDataCache::getTableHeaders(const QString& table) const
+{
+    if (!_store.contains(table)) {
+        return QStringList();
+    }
+    return _store.value(table).headers;
+}
+
+int APLDataCache::getRowCount(const QString& table) const
+{
+    return _binary_store.value(table).size();
+}
+
+QList<QVector<QVariant>> APLDataCache::getParsedRows(const QString& table, int offset, int limit) const
+{
+    QList<QVector<QVariant>> out;
+    if (!_store.contains(table) || !_binary_store.contains(table)) {
+        return out;
+    }
+
+    const QList<QByteArray>& rows = _binary_store[table];
+    if (offset < 0) offset = 0;
+    if (offset >= rows.size()) {
+        return out;
+    }
+
+    const int endIdx = (limit < 0) ? rows.size() : qMin(rows.size(), offset + limit);
+    const QByteArray formatArray = _store[table].format.toLatin1();
+    out.reserve(endIdx - offset);
+    for (int i = offset; i < endIdx; ++i) {
+        out.append(parseBinaryData(rows[i], formatArray));
+    }
+    return out;
+}
+
 void APLDataCache::getFormat(quint8 &id, QString &name, QString &format)
 {
     int idx = _maintable_ids.indexOf(QString("%1").arg(id));

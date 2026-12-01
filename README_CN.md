@@ -23,7 +23,8 @@ APLDataCache（内存二进制行缓存，支持 Split Table 拆表 / 白黑名�
    ├──► .conf 绘图脚本（一键复现经验曲线 + 水平参考线）
    ├──► 导出 *.db（SQLite 数据库：maintable + 各消息子表）
    ├──► 导出 *.csv（<日志名>_csv/*.csv + metadata.json）
-   └──► 生成并运行 Python 脚本（PyTool/ + utilities/LogDBParser & LogCSVParser）
+   ├──► 生成并运行 Python 脚本（PyTool/ + utilities/LogDBParser & LogCSVParser）
+   └──► 系统托盘常驻 + 内置本地 MCP Server（127.0.0.1:28765/mcp 与 --mcp-bridge）
 ```
 
 ---
@@ -132,6 +133,52 @@ IMU.AccX.0.1(0.2, 0, 101070)
 
 ---
 
+### 5. 系统托盘常驻与本地 MCP 服务（AI 联动排障）
+
+ArduPilotLog 支持像 Snow Shot 一样常驻系统托盘（任务栏右下角）并内置仅监听 `127.0.0.1` 的 **本地 MCP（Model Context Protocol）Server**，让本地 AI 客户端（Antigravity、Cursor、Claude Code、Windsurf、Cline、Claude Desktop 等）直接读取当前内存中的飞控日志、查参数/事件、操控主窗口绘图与缩放、截取画布 PNG 看图诊断，以及执行裁剪与导出。
+
+#### 开启托盘常驻与 MCP
+- **`Tools → Minimize to Tray`**（对应 `settings.json` 的 `"minimize_to_tray": true`）：开启后点右上角 `×` 隐藏到系统托盘而非退出；双击托盘图标还原主窗口，右键托盘选择 **`Quit`** 真正退出。
+- **`Tools → Enable MCP Server`**（托盘右键菜单同步可勾选；对应 `"mcp_enabled": true`、`"mcp_port": 28765`）：启动本地 Streamable HTTP MCP 服务 `http://127.0.0.1:28765/mcp`（健康检查 `GET /health`）。
+- **静默托盘启动**：通过命令行 `ArduPilotLog.exe --tray` 可直接静默驻留托盘且不弹出打开文件框。
+
+#### AI 客户端接入配置
+右键右下角托盘图标，直接点击 **`Copy MCP Config (HTTP)`** 或 **`Copy MCP Config (stdio bridge)`** 即可一键复制配置：
+
+- **Streamable HTTP 方式**（推荐，Cherry Studio、Antigravity、Cursor、Claude Code、Windsurf、Cline、VS Code 原生支持）：
+  ```json
+  {
+    "mcpServers": {
+      "ardupilotlog": {
+        "type": "streamableHttp",
+        "url": "http://127.0.0.1:28765/mcp"
+      }
+    }
+  }
+  ```
+- **stdio 桥接方式**（兼容仅支持 `command` 的客户端如 Claude Desktop，直接复用同一个 exe，无额外二进制）：
+  ```json
+  {
+    "mcpServers": {
+      "ardupilotlog": {
+        "command": "D:/path/to/ArduPilotLog.exe",
+        "args": ["--mcp-bridge", "--port", "28765"]
+      }
+    }
+  }
+  ```
+
+#### 内置 MCP 工具一览（15 个）
+
+| 分组 | 工具名 |
+|---|---|
+| **日志与结构** | `get_status`、`open_log`、`list_tables`、`get_table_fields`（含 `c/C/e/E` 自动 `/100.0` 标注） |
+| **飞控数据直查** | `get_params`（`PARM` 模糊查询与飞行中参数变更检测）、`get_events`（`MSG`/`MODE`/`EV` 时间线）、`query_series`（精确统计与降采样点） |
+| **主窗口绘图与看图** | `plot_fields`、`load_conf`、`set_time_range`、`clear_plot`、`capture_plot`（返回 MCP 标准 PNG `image` 块） |
+| **裁剪与导出** | `trim_log`、`export_db`、`export_csv` |
+
+---
+
 ## 二进制日志解码规则（重点说明！）
 
 > [!IMPORTANT]
@@ -182,7 +229,10 @@ IMU.AccX.0.1(0.2, 0, 101070)
     "trim_to": 0,
     "filter_file": null,
     "python_path": "C:/ProgramData/anaconda3/python.exe",
-    "python_ingnore_db": false
+    "python_ingnore_db": false,
+    "minimize_to_tray": false,
+    "mcp_enabled": false,
+    "mcp_port": 28765
 }
 ```
 
@@ -195,6 +245,9 @@ IMU.AccX.0.1(0.2, 0, 101070)
 | `filter_file` | string \| null | `null` | 过滤规则 JSON 文件路径（如 `"settings_filter.json"`），为 `null` 时不过滤。 |
 | `python_path` | string \| null | `null` | `File → Load *.py` 使用的 Python 解释器路径。 |
 | `python_ingnore_db` | bool | `false` | 对应 `File → Python Ignore *.db`（保留原键名以兼容旧配置）。 |
+| `minimize_to_tray` | bool | `false` | 对应 `Tools → Minimize to Tray`，关闭窗口时最小化到系统托盘。 |
+| `mcp_enabled` | bool | `false` | 对应 `Tools → Enable MCP Server`，为 `true` 时启动即自动开启本地 MCP 服务。 |
+| `mcp_port` | int | `28765` | 本地 Streamable HTTP MCP 监听端口（仅绑定 `127.0.0.1`，范围 `1024`~`65535`）。 |
 
 ### `settings_filter.json`（可选消息过滤规则）
 支持 `//` 行注释与 `/* */` 块注释；若 `filter_file` 指向的文件不存在，程序会自动创建默认模板并立即生效：
