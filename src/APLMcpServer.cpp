@@ -383,8 +383,11 @@ void APLMcpServer::_handleHttpRequest(QTcpSocket* socket, const HttpRequest& req
         result.insert(QStringLiteral("capabilities"), caps);
         result.insert(QStringLiteral("serverInfo"), serverInfo);
         result.insert(QStringLiteral("instructions"),
-                      QStringLiteral("ArduPilotLog local MCP server. Format characters c/C/e/E are ALREADY divided by 100.0 "
-                                     "during decoding (do not divide by 100 again). Format 'L' (lat/lon) remains raw int32 (deg*1e7)."));
+                      QStringLiteral("ArduPilotLog local MCP server. "
+                                     "Use this server directly for log loading, quick plotting, screenshots, parameter/event lookup, time-series summary, trimming, and SQLite/CSV export. "
+                                     "If a companion Python analysis MCP server (such as PyTool) is also available and the user requests deep custom analysis (e.g., FFT/spectrum, filtering, system identification, or custom Python scripts), "
+                                     "first check exported_db_path / exported_csv_dir via get_status (or call export_db / export_csv if not yet exported), then pass that path to the companion Python MCP server. "
+                                     "Data scaling note: format characters c/C/e/E are ALREADY divided by 100.0 during decoding (do not divide by 100 again); format 'L' (lat/lon) remains raw int32 (deg*1e7)."));
 
         _sendJsonRpcResult(socket, id, result, _sessionId);
         return;
@@ -658,6 +661,44 @@ QJsonObject APLMcpServer::_collectStatusObject() const
     obj.insert(QStringLiteral("table_count"), tableCount);
     obj.insert(QStringLiteral("mcp_port"), _port);
     obj.insert(QStringLiteral("window_visible"), _mainWindow ? _mainWindow->isVisible() : false);
+
+    QString exportedDbPath;
+    if (!csvMode && dlg && !logPath.isEmpty()) {
+        const QString dbName = dlg->get_db_name();
+        if (!dbName.isEmpty() && QFileInfo::exists(dbName)) {
+            exportedDbPath = QFileInfo(dbName).absoluteFilePath();
+        } else {
+            const QString defaultDb = dlg->defaultDbExportPath();
+            if (!defaultDb.isEmpty() && QFileInfo::exists(defaultDb)) {
+                exportedDbPath = QFileInfo(defaultDb).absoluteFilePath();
+            }
+        }
+    }
+
+    QString exportedCsvDir;
+    if (!logPath.isEmpty()) {
+        if (csvMode) {
+            const QString csvDir = QFileInfo(logPath).absolutePath();
+            if (QDir(csvDir).exists()) {
+                exportedCsvDir = QDir(csvDir).absolutePath();
+            }
+        } else {
+            const QString cacheExportDir = cache ? cache->get_export_dir() : QString();
+            if (!cacheExportDir.isEmpty() && QDir(cacheExportDir).exists()) {
+                exportedCsvDir = QDir(cacheExportDir).absolutePath();
+            } else {
+                const QFileInfo logFi(logPath);
+                const QString defaultCsvDir = logFi.absolutePath() + QLatin1Char('/') + logFi.completeBaseName() + QStringLiteral("_csv");
+                const QDir defaultDir(defaultCsvDir);
+                if (defaultDir.exists() && QFile::exists(defaultDir.filePath(QStringLiteral("metadata.json")))) {
+                    exportedCsvDir = defaultDir.absolutePath();
+                }
+            }
+        }
+    }
+
+    obj.insert(QStringLiteral("exported_db_path"), exportedDbPath);
+    obj.insert(QStringLiteral("exported_csv_dir"), exportedCsvDir);
 
     QJsonArray curves;
     if (_mainWindow) {
