@@ -141,3 +141,47 @@ Cherry Studio（Windows / Ubuntu 桌面端操作一致）支持 `SKILL.md` 技�
   .opencode/
   .agents/skills/ardupilot-log-guide/references/generated/
   ```
+
+---
+
+## 五、扩展生成其他机型 Skill（以 Plane / QuadPlane 为例）
+
+现有的 [sync_from_ardupilot.py](../.agents/skills/ardupilot-log-guide/scripts/sync_from_ardupilot.py) 已原生支持 `--vehicle`（如 `Plane`、`Rover`、`Sub`、`Tracker`、`Blimp`）和 `--out-dir` 参数。建议按**独立 Skill 目录**（如 `.agents/skills/ardupilot-plane-log-guide/`）扩展，不要直接覆盖 Copter 目录。
+
+### 1. 为什么要单独建目录而不与 Copter 混放？
+
+实测对比 `D:\github\ardupilot` 源码中的 Copter（325 张表）与 Plane（330 张表）：
+* 两者虽有 **302 张共有表**，但有 **28 张 Plane 专属表**（`TECS`、`TEC2~4`、`NTUN`、`AETR`、`ATIS`、`ATRP`、`FWDT`、`PIDG`、`STAT`、`VAR`、`SOAR`/`SORC`，以及 QuadPlane 相关的 `QTUN`、`QPOS`、`QBRK`、`PIQR`/`PIQP`/`PIQY`/`PIQA`、`TILT`、`TSIT`）。
+* **存在同名异构表**：例如 `CTUN` 在 Copter 下记录油门与定高（`ThI/ThH/DAlt/Alt`），而在 Plane 下记录固定翼期望/实测滚转俯仰、空速与 TECS（`NavRoll/Roll/NavPitch/Pitch/As/AsT/E2T`）；此外 `MODE.ModeNum` 模式号含义完全不同，`RATE` 在纯固定翼模式下也不记录（仅 QuadPlane 使用）。
+
+### 2. 一键提取 Plane 全量单表文档
+
+* **Windows**：
+  ```powershell
+  python .agents/skills/ardupilot-log-guide/scripts/sync_from_ardupilot.py `
+    --vehicle Plane `
+    --out-dir .agents/skills/ardupilot-plane-log-guide
+  ```
+* **Ubuntu**：
+  ```bash
+  python3 .agents/skills/ardupilot-log-guide/scripts/sync_from_ardupilot.py \
+    --vehicle Plane \
+    --ardupilot-dir ~/ardupilot \
+    --out-dir .agents/skills/ardupilot-plane-log-guide
+  ```
+  执行后会在目标目录下自动生成 Plane 全量 **330 张表**（含 82 张可拆实例表标注）的 `.md`、`INDEX.md` 与 `references/generated/tables_plane.json`。
+
+### 3. 复用通用部分并补充 Plane 专题与入口
+
+1. **复制并调整脚本**：将 `scripts/sync_from_ardupilot.py` 和 `scripts/lookup_msg.py` 拷入 `.agents/skills/ardupilot-plane-log-guide/scripts/`：
+   * `lookup_msg.py` 中把 `--vehicle` 默认值改为 `Plane`。
+   * `sync_from_ardupilot.py` 的 `TOPIC_HINTS` 中补充 Plane 专属表映射（例如将 `TECS/TEC2~4/NTUN/AETR/ATIS/ATRP/PIDG/FWDT/CTUN/ARSP` 归入固定翼控制专题，将 `QTUN/QPOS/QBRK/PIQR/PIQP/PIQY/PIQA/TILT/TSIT` 归入 QuadPlane 专题），然后重跑一次同步脚本即可刷新索引归属。
+2. **复用通用专题手册**：直接拷贝并微调 Copter 版的 `01_events_err_mode.md`、`02_imu_vibe_fft.md`、`03_ekf_nav.md`、`04_sensors_gps_mag.md`、`06_power_rc_esc_can.md`、`07_mission_fence_land.md` 到 `references/topics/`。
+3. **新增 Plane 专属专题与注释**：
+   * 编写 `05_fixedwing_tecs_nav.md`（串联 `CTUN` + `TECS/TEC2~4` + `NTUN` + `ARSP` + `AETR` + `PIDR/P/Y/G`）。
+   * 若飞垂起固定翼，编写 `08_quadplane_vtol_transition.md`（串联 `QTUN` + `QPOS` + `QBRK` + `PIQR/P/Y/A` + `TILT` + `TSIT` + `RATE`）。
+   * 在 `references/tables/MODE.md`、`CTUN.md`、`ARSP.md` 的 `<!-- MANUAL-NOTES:START/END -->` 区块补充 Plane 模式号（`0=MANUAL`、`5=FBWA`、`10=AUTO`、`11=RTL`、`12=LOITER`、`15=GUIDED`、`17=QSTABILIZE`、`19=QLOITER`、`20=QRTL`）与空速/TECS 判读要点。
+4. **编写 Plane 版 `SKILL.md`**：
+   * 将 `name` 设为 `ardupilot-plane-log-guide`，在 `description` 中明确限定用于 **`ArduPlane / QuadPlane`** 固定翼日志（同时建议把 Copter 版 `SKILL.md` 的 `description` 相应限定为 `ArduCopter`），避免两个 Skill 同时触发冲突；
+   * 保留 `SKILL.md` 中的 `table_split` 拆表规则与 `c/C/e/E` 缩放规则（由 `ArduPilotLog` 决定，全机型通用）。
+5. **多客户端同步挂载**：参照本文第二节，为新目录 `.agents/skills/ardupilot-plane-log-guide` 在各客户端建好对应联接或导入即可。
