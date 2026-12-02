@@ -32,19 +32,19 @@ ArduPilotLog 是一个 ArduPilot 飞行日志（`*.bin` / `*.csv`）绘图分析
 }
 ```
 
-| 键 | 类型 | 默认 | 作用（对应源码） |
-|---|---|---|---|
-| `opendir` | string | `"D:/Log"` | 打开日志对话框的**初始目录**（不存在时回退到桌面）。 |
-| `table_split` | bool | `false` | **按实例拆分消息表**。为 `true` 时，凡第二个字段是实例字段（`I`/`Instance`/`C`/`IMU`/`Type`/`Id`，`EV`/`MULT`/`UNIT` 除外）的消息，不再合并进一张表，而是按实例值拆成独立子表（内部表名 = 消息名+实例号，如 `IMU` → `IMU0`、`IMU1`）。左侧消息树按**原始消息名 → 实例号 → 字段**分组显示（如 `BARO` 下挂 `0`、`1`），原名保持不变；图例与导出仍使用 `表名+实例号`（图例 `BARO0.Alt`、DB/CSV 表名 `BARO0`、Python 脚本 `getData("BARO0",...)`）。对应 Tools 菜单 "Split Table"，切换后会清空树和图并**重新解析日志**。 |
-| `save_csv` | bool | `false` | 解析完 `.bin` 后**自动导出 CSV**：在日志同目录生成 `<日志名>_csv/` 文件夹，内含每个消息一个 `<消息名>.csv` 和一份 `metadata.json`（消息格式定义）。 |
-| `trim_from` | int | `0` | **裁剪起点（TimeUS，微秒）**。与 `trim_to` 一起生效：仅当 `trim_from < trim_to` 时启用裁剪，解码时丢弃第一条字段（时间戳）不在 `[trim_from, trim_to]` 内的数据行；`PARM`、`FMTU`、`UNIT`、`MULT` 消息豁免（始终保留）；时间超过 `trim_to` 后置 `trim_complete` 提前结束解码。 |
-| `trim_to` | int | `0` | **裁剪终点（TimeUS，微秒）**，见上。 |
-| `filter_file` | string/null | `null` | **过滤规则文件路径**（通常指向 `settings_filter.json`，见下一节）。为 `null` 或缺省时过滤模式置 `-1`，即**不过滤**。 |
-| `python_path` | string/null | `null` | **Python 解释器路径**，用于 "Load *.py" 运行分析脚本。加载时会检查该文件是否存在，不存在则清空并提示 "Invalid python_path."。 |
-| `python_ingnore_db` | bool | `false` | **Python 忽略 .db**（键名原文如此，对应 File 菜单复选框 "Python Ignore *.db"）。为 `true` 时，"Generate .py" 生成的是基于 `LogCSVParser` 的脚本（直接解析 CSV/日志），否则生成基于 `LogDBParser` 的脚本（读取已导出的 `.db`）。 |
-| `minimize_to_tray` | bool | `false` | **关闭最小化到托盘**（对应 Tools 菜单 "Minimize to Tray"）。开启后点击右上角关闭按钮将窗口隐藏到系统托盘，可通过托盘右键菜单退出。 |
-| `mcp_enabled` | bool | `false` | **启用本地 MCP Server**（对应 Tools 菜单与托盘右键菜单 "Enable MCP Server"）。启动内置 `127.0.0.1:<mcp_port>/mcp` Streamable HTTP MCP 服务。 |
-| `mcp_port` | int | `28765` | **本地 MCP 监听端口**（范围 `1024`~`65535`，仅绑定 `127.0.0.1`）。 |
+| 键                  | 类型        | 默认       | 作用（对应源码）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------- | ----------- | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `opendir`           | string      | `"D:/Log"` | 打开日志对话框的**初始目录**（不存在时回退到桌面）。                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `table_split`       | bool        | `false`    | **按实例拆分消息表**。为 `true` 时，凡第二个字段是实例字段（`I`/`Instance`/`C`/`IMU`/`Type`/`Id`，`EV`/`MULT`/`UNIT` 除外）的消息，不再合并进一张表，而是按实例值拆成独立子表（内部表名 = 消息名+实例号，如 `IMU` → `IMU0`、`IMU1`）。左侧消息树按**原始消息名 → 实例号 → 字段**分组显示（如 `BARO` 下挂 `0`、`1`），原名保持不变；图例与导出仍使用 `表名+实例号`（图例 `BARO0.Alt`、DB/CSV 表名 `BARO0`、Python 脚本 `getData("BARO0",...)`）。对应 Tools 菜单 "Split Table"，切换后会清空树和图并**重新解析日志**。 |
+| `save_csv`          | bool        | `false`    | 解析完 `.bin` 后**自动导出 CSV**：在日志同目录生成 `<日志名>_csv/` 文件夹，内含每个消息一个 `<消息名>.csv` 和一份 `metadata.json`（消息格式定义）。                                                                                                                                                                                                                                                                                                                                                                   |
+| `trim_from`         | int         | `0`        | **裁剪起点（TimeUS，微秒）**。与 `trim_to` 一起生效：仅当 `trim_from < trim_to` 时启用裁剪，解码时丢弃第一条字段（时间戳）不在 `[trim_from, trim_to]` 内的数据行；`PARM`、`FMTU`、`UNIT`、`MULT` 消息豁免（始终保留）；时间超过 `trim_to` 后置 `trim_complete` 提前结束解码。                                                                                                                                                                                                                                         |
+| `trim_to`           | int         | `0`        | **裁剪终点（TimeUS，微秒）**，见上。                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `filter_file`       | string/null | `null`     | **过滤规则文件路径**（通常指向 `settings_filter.json`，见下一节）。为 `null` 或缺省时过滤模式置 `-1`，即**不过滤**。                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `python_path`       | string/null | `null`     | **Python 解释器路径**，用于 "Load *.py" 运行分析脚本。加载时会检查该文件是否存在，不存在则清空并提示 "Invalid python_path."。                                                                                                                                                                                                                                                                                                                                                                                         |
+| `python_ingnore_db` | bool        | `false`    | **Python 忽略 .db**（键名原文如此，对应 File 菜单复选框 "Python Ignore *.db"）。为 `true` 时，"Generate .py" 生成的是基于 `LogCSVParser` 的脚本（直接解析 CSV/日志），否则生成基于 `LogDBParser` 的脚本（读取已导出的 `.db`）。                                                                                                                                                                                                                                                                                       |
+| `minimize_to_tray`  | bool        | `false`    | **关闭最小化到托盘**（对应 Tools 菜单 "Minimize to Tray"）。开启后点击右上角关闭按钮将窗口隐藏到系统托盘，可通过托盘右键菜单退出。                                                                                                                                                                                                                                                                                                                                                                                    |
+| `mcp_enabled`       | bool        | `false`    | **启用本地 MCP Server**（对应 Tools 菜单与托盘右键菜单 "Enable MCP Server"）。启动内置 `127.0.0.1:<mcp_port>/mcp` Streamable HTTP MCP 服务。                                                                                                                                                                                                                                                                                                                                                                          |
+| `mcp_port`          | int         | `28765`    | **本地 MCP 监听端口**（范围 `1024`~`65535`，仅绑定 `127.0.0.1`）。                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 注意：`trim()` / `split()` / `ignore_db()` 通过 `QJsonDocument` 读写并更新对应键值，会保留其他配置项和标准缩进格式。
 
@@ -62,11 +62,11 @@ ArduPilotLog 是一个 ArduPilot 飞行日志（`*.bin` / `*.csv`）绘图分析
 }
 ```
 
-| 键 | 类型 | 作用 |
-|---|---|---|
-| `filter_mode` | int | `0` = **Include（白名单）**：只保留 `include` 列表中的消息；`1` = **Exclude（黑名单）**：丢弃 `exclude` 列表中的消息。开启 `table_split` 时，拆分出的实例表名（如 `IMU0`）同样参与过滤。 |
-| `include` | string | 白名单消息名，**逗号分隔**（解析时自动去空格），如 `"ATT, BARO0"`。 |
-| `exclude` | string | 黑名单消息名，格式同上。 |
+| 键            | 类型   | 作用                                                                                                                                                                                     |
+| ------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `filter_mode` | int    | `0` = **Include（白名单）**：只保留 `include` 列表中的消息；`1` = **Exclude（黑名单）**：丢弃 `exclude` 列表中的消息。开启 `table_split` 时，拆分出的实例表名（如 `IMU0`）同样参与过滤。 |
+| `include`     | string | 白名单消息名，**逗号分隔**（解析时自动去空格），如 `"ATT, BARO0"`。                                                                                                                      |
+| `exclude`     | string | 黑名单消息名，格式同上。                                                                                                                                                                 |
 
 - 该文件经过 `preprocessJsonData()` 预处理，**支持 `//` 行注释和 `/* */` 块注释**（普通 settings.json 不支持，是严格 JSON）。
 - `filter_file` 未配置（null）时，`filter_mode = -1`，不过滤任何消息。
@@ -78,27 +78,27 @@ ArduPilotLog 是一个 ArduPilot 飞行日志（`*.bin` / `*.csv`）绘图分析
 
 ### 3.1 File 菜单
 
-| 菜单项 | 说明 |
-|---|---|
-| Open ArduPilotLog | 打开日志：`Binary files(*.bin *.BIN *.csv *.CSV)`。选 `.bin` → 后台解码；选 `.csv` → 进入 **CSV 模式**（见 3.6）。打开前会清空树和图并重新加载 settings.json。 |
-| Export *.csv | 手动把当前缓存数据导出为 CSV（`<日志名>_csv/` 目录，每消息一个 .csv + metadata.json），后台线程执行，完成后弹 "Save success"。 |
-| Export *.db | 把当前数据另存为 SQLite 数据库（`DB files(*.db)`）。默认文件名 `<日志名>[_<过滤文件>-<mode>][_trim].db`；由 `SaveAsWorker` 在后台线程重建 maintable + 各消息子表。 |
-| Load *.conf | 加载**绘图脚本**（`Config files(*.conf)`），一键复现整套绘图。语法见 3.7；目录记忆在程序目录 `confdir.txt`。 |
-| Load *.py | 用 `python_path` 指定的解释器运行 Python 脚本，`DialogPython` 窗口实时显示脚本的 `Output:` / `Error:` 和退出码。 |
-| Trim | 应用裁剪：把当前内存中的 `trim_from`/`trim_to` 写回 settings.json，清空树和图，**重新解析日志**（只保留时间窗内数据）。 |
-| Generate .py for DB | 生成 Python 分析脚本 `<日志目录>/PyTool/generated_for_db.py`，基于 ArduPilot 官方 matplotlib 工具 `utilities.LogDBParser` 从 `.db` 读数据。仅当树中勾选过字段后显示。 |
-| Generate .py for CSV | 同上，生成 `generated_for_csv.py`，基于 `utilities.LogCSVParser`。 |
-| ☑ Python Ignore *.db | 复选框菜单项，即 `python_ingnore_db`；导出 CSV 后会被自动勾选（因为此时数据以 CSV 形式存在）。 |
+| 菜单项               | 说明                                                                                                                                                                                                           |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Open ArduPilotLog    | 打开日志：`Binary files(*.bin *.BIN *.csv *.CSV)`。选 `.bin` → 后台解码；选 `.csv` → 进入 **CSV 模式**（见 3.6）。打开前会清空树和图并重新加载 settings.json。                                                 |
+| Export *.csv         | 手动把当前缓存数据导出为 CSV（`<日志名>_csv/` 目录，每消息一个 .csv + metadata.json），后台线程执行，完成后弹 "Save success"。                                                                                 |
+| Export *.db          | 把当前数据另存为 SQLite 数据库（`DB files(*.db)`）。默认文件名 `<日志名>[_<过滤文件>-<mode>][_trim].db`；由 `SaveAsWorker` 在后台线程重建 maintable + 各消息子表。                                             |
+| Load *.conf          | 加载**绘图脚本**（`Config files(*.conf)`），一键复现整套绘图。语法见 3.7；目录记忆在程序目录 `confdir.txt`。                                                                                                   |
+| Load *.py            | 用 `python_path` 指定的解释器运行 Python 脚本，`DialogPython` 窗口实时显示脚本的 `Output:` / `Error:` 和退出码。                                                                                               |
+| Trim                 | 应用裁剪：把当前内存中的 `trim_from`/`trim_to` 写回 settings.json，清空树和图，**重新解析日志**（只保留时间窗内数据）。                                                                                        |
+| Generate .py for DB  | 生成 Python 分析脚本 `<日志目录>`/[PyTool](https://github.com/SuWeipeng/PyTool)/`generated_for_db.py`，基于 ArduPilot 官方 matplotlib 工具 `utilities.LogDBParser` 从 `.db` 读数据。仅当树中勾选过字段后显示。 |
+| Generate .py for CSV | 同上，生成 `generated_for_csv.py`，基于 `utilities.LogCSVParser`。                                                                                                                                             |
+| ☑ Python Ignore *.db | 复选框菜单项，即 `python_ingnore_db`；导出 CSV 后会被自动勾选（因为此时数据以 CSV 形式存在）。                                                                                                                 |
 
 > 生成的 `.py` 是完整的多子图 matplotlib 模板：自动导入所选消息/字段、含 `PARM` 参数读取、`FSM`/飞行阶段标记、`annotate_parm` 参数标注、`plot_frequency`、低通滤波等工具函数及鼠标交互，修改后可用 "Load *.py" 反复运行（脚本依赖 ArduPilot 仓库的 `utilities/` 与 `metadata.json`）。
 
 ### 3.2 Tools 菜单（动态创建）
 
-| 菜单项 | 说明 |
-|---|---|
-| ☑ Show TimeUS | 开启**游标跟踪线**：鼠标在绘图区移动时显示红色虚线竖线，顶部随动显示该处时间 `xxxxx us`。 |
-| ☑ Split Table | 即 `table_split`，切换后重新解析日志。 |
-| ☑ Data Analyze | 显示/隐藏 "Data Analyze" 停靠面板（QML 页面）。 |
+| 菜单项         | 说明                                                                                      |
+| -------------- | ----------------------------------------------------------------------------------------- |
+| ☑ Show TimeUS  | 开启**游标跟踪线**：鼠标在绘图区移动时显示红色虚线竖线，顶部随动显示该处时间 `xxxxx us`。 |
+| ☑ Split Table  | 即 `table_split`，切换后重新解析日志。                                                    |
+| ☑ Data Analyze | 显示/隐藏 "Data Analyze" 停靠面板（QML 页面）。                                           |
 
 ### 3.3 Trim 的完整用法（游标记点 → 裁剪 → 导出）
 
@@ -150,14 +150,14 @@ Table.Field.LineStyle.Color(Scale,OffsetX,OffsetY)   例：ATT.DesRoll.0.0(2,0,0
 
 QML 实现的 10 通道精确绘图面板，每行一个通道，列头为 **State | Table | Field | Scale | X+ | Y+ | Line | Color**：
 
-| 列 | 作用 |
-|---|---|
-| State | 显示/隐藏按钮：显示行号 `1`~`10` 表示启用，`hide` 表示隐藏该通道曲线 |
-| Table / Field | 选择消息类型与字段（下拉框，来源为消息树中已出现的表） |
-| Scale | 纵向缩放系数（`y = (值 + Y+) × Scale`） |
-| X+ / Y+ | X / Y 方向平移量，用于多条曲线相位对齐、上下错开对比 |
-| Line | 线型：Normal、Line1、Line2、Line3、Dot1、Dot2、Dot3、Mark1、Mark2、Mark3（含义同上表 LineStyle） |
-| Color | 颜色：Red、Green、Blue、Magenta、LawnGreen、Pink、DeepSkyBlue、Orange、DarkCyan、Gold；**已占用的颜色会从下拉中移除**，超过 10 条曲线时自动随机取色 |
+| 列            | 作用                                                                                                                                                |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| State         | 显示/隐藏按钮：显示行号 `1`~`10` 表示启用，`hide` 表示隐藏该通道曲线                                                                                |
+| Table / Field | 选择消息类型与字段（下拉框，来源为消息树中已出现的表）                                                                                              |
+| Scale         | 纵向缩放系数（`y = (值 + Y+) × Scale`）                                                                                                             |
+| X+ / Y+       | X / Y 方向平移量，用于多条曲线相位对齐、上下错开对比                                                                                                |
+| Line          | 线型：Normal、Line1、Line2、Line3、Dot1、Dot2、Dot3、Mark1、Mark2、Mark3（含义同上表 LineStyle）                                                    |
+| Color         | 颜色：Red、Green、Blue、Magenta、LawnGreen、Pink、DeepSkyBlue、Orange、DarkCyan、Gold；**已占用的颜色会从下拉中移除**，超过 10 条曲线时自动随机取色 |
 
 底部按钮：**Init**（初始化/复位全部通道）、**Hide All**（一键隐藏全部通道）。
 
