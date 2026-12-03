@@ -422,8 +422,11 @@ void SaveAsWorker::run(const QString &dbdir)
         return;
     }
 
+    const QMap<QString, MessageData> storeSnapshot = dataCache->snapshotStore();
+    const QMap<QString, QList<QByteArray>> binarySnapshot = dataCache->snapshotBinaryStore();
+
     // Iterate through all message types in APLDataCache
-    for (auto it = dataCache->getStore().constBegin(); it != dataCache->getStore().constEnd(); ++it) {
+    for (auto it = storeSnapshot.constBegin(); it != storeSnapshot.constEnd(); ++it) {
         const QString &messageName = it.key();
         const MessageData &messageData = it.value();
 
@@ -439,22 +442,23 @@ void SaveAsWorker::run(const QString &dbdir)
 
     // 统计总行数用于进度条反馈
     qint64 totalRows = 0;
-    for (auto it = dataCache->getBinaryStore().constBegin(); it != dataCache->getBinaryStore().constEnd(); ++it) {
+    for (auto it = binarySnapshot.constBegin(); it != binarySnapshot.constEnd(); ++it) {
         totalRows += it.value().size();
     }
     qint64 processedRows = 0;
 
     // 逐表流式转换插入: 解析一块就写入一块, 避免整个数据集以 QVariant 形式驻留内存
     const int kParseChunkSize = 10000;
-    for (auto it = dataCache->getBinaryStore().constBegin(); it != dataCache->getBinaryStore().constEnd(); ++it) {
+    for (auto it = binarySnapshot.constBegin(); it != binarySnapshot.constEnd(); ++it) {
         const QString &messageName = it.key();
         const QList<QByteArray> &binaryRows = it.value();
 
-        if (!dataCache->getStore().contains(messageName)) {
+        auto storeIt = storeSnapshot.constFind(messageName);
+        if (storeIt == storeSnapshot.constEnd()) {
             qCDebug(DIALOG_LOG) << "Format not found for message: " << messageName;
             continue;
         }
-        const MessageData &messageData = dataCache->getStore()[messageName];
+        const MessageData &messageData = storeIt.value();
         const QString &format = messageData.format;
         const QByteArray formatArray = format.toLatin1(); // 每表转换一次, 供 parseBinaryData 反复使用
 
@@ -777,7 +781,7 @@ bool Dialog::openLogFile(const QString& filePath, QString* errOut)
     }
 
     MainWindow* mainWin = MainWindow::getMainWindow();
-    mainWin->ui().treeWidget->clear();
+    mainWin->clearLoadedTables();
     mainWin->clearGraph();
 
     _logdir = fileInfo.absoluteFilePath();
@@ -921,7 +925,7 @@ bool Dialog::trimRange(quint64 from, quint64 to, QString* errOut)
     updates.insert("trim_to", static_cast<qint64>(_trim_to));
     _updateSettingsJson(updates);
 
-    MainWindow::getMainWindow()->ui().treeWidget->clear();
+    MainWindow::getMainWindow()->clearLoadedTables();
     MainWindow::getMainWindow()->clearGraph();
     emit _qfiledialog->fileSelected(_logdir);
     return true;
@@ -998,7 +1002,7 @@ void Dialog::trim()
     _updateSettingsJson(updates);
 
     if (!_logdir.isEmpty() && !_csv_mode) {
-        MainWindow::getMainWindow()->ui().treeWidget->clear();
+        MainWindow::getMainWindow()->clearLoadedTables();
         MainWindow::getMainWindow()->clearGraph();
         emit _qfiledialog->fileSelected(_logdir);
     }
@@ -1011,7 +1015,7 @@ void Dialog::split(bool checked)
     _updateSettingsJson(updates);
 
     if (!_logdir.isEmpty() && !_csv_mode) {
-        MainWindow::getMainWindow()->ui().treeWidget->clear();
+        MainWindow::getMainWindow()->clearLoadedTables();
         MainWindow::getMainWindow()->clearGraph();
         emit _qfiledialog->fileSelected(_logdir);
     }

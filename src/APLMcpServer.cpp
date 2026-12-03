@@ -1356,9 +1356,9 @@ void APLMcpServer::_toolOpenLogAsync(QTcpSocket* socket, const QJsonValue& id,
         }
     };
 
-    *conn = connect(dlg->getAPLRead(), &APLRead::fileOpened, this, [finish]() {
+    *conn = connect(dlg->getAPLRead(), &APLRead::fileOpened, this, [this, finish]() {
         // 延迟一个事件轮次确保 MainWindow::_fileOpenedTrigger 完成建树与 x_unit 检测
-        QTimer::singleShot(0, [finish]() { finish(false); });
+        QTimer::singleShot(0, this, [finish]() { finish(false); });
     });
     connect(timeoutTimer, &QTimer::timeout, this, [finish]() { finish(true); });
     timeoutTimer->start(kAsyncTimeoutMs);
@@ -1408,8 +1408,8 @@ void APLMcpServer::_toolTrimLogAsync(QTcpSocket* socket, const QJsonValue& id,
         }
     };
 
-    *conn = connect(dlg->getAPLRead(), &APLRead::fileOpened, this, [finish]() {
-        QTimer::singleShot(0, [finish]() { finish(false); });
+    *conn = connect(dlg->getAPLRead(), &APLRead::fileOpened, this, [this, finish]() {
+        QTimer::singleShot(0, this, [finish]() { finish(false); });
     });
     connect(timeoutTimer, &QTimer::timeout, this, [finish]() { finish(true); });
     timeoutTimer->start(kAsyncTimeoutMs);

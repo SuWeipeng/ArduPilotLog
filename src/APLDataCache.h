@@ -7,6 +7,7 @@
 #include <QStringList>
 #include <QVector>
 #include <QJsonObject>
+#include <QReadWriteLock>
 #include "APLLoggingCategory.h"
 
 Q_DECLARE_LOGGING_CATEGORY(APLDATACACHE_LOG)
@@ -55,13 +56,15 @@ public:
     bool checkMainTable(quint8 id); //true: id already exist
     const QMap<QString, MessageData>& getStore() const { return _store; }
     const QMap<QString, QList<QByteArray>>& getBinaryStore() const { return _binary_store; }
+    QMap<QString, MessageData> snapshotStore() const { QReadLocker locker(&_lock); return _store; }
+    QMap<QString, QList<QByteArray>> snapshotBinaryStore() const { QReadLocker locker(&_lock); return _binary_store; }
     QVector<QVariant> parseBinaryData(const QByteArray& data, const QByteArray& format) const;
     QString getTableFormat(const QString& table) const;
     QStringList getTableHeaders(const QString& table) const;
     int getRowCount(const QString& table) const;
     QList<QVector<QVariant>> getParsedRows(const QString& table, int offset = 0, int limit = -1) const;
     void reset();
-    bool isEmpty(const QString& tableName) const { return !_binary_store.contains(tableName); }
+    bool isEmpty(const QString& tableName) const { QReadLocker locker(&_lock); return !_binary_store.contains(tableName); }
     // 返回拆分表（如 "BARO0"）的基名（"BARO"）；只信任拆分时的精确记录，
     // 非拆分产生的表名（含原名恰好带数字的，如 "ES1"）一律返回空串
     QString splitBaseName(const QString& tableName) const;
@@ -75,7 +78,7 @@ public:
     void setFilterExclude(const QStringList& v);
     void setFilterFile(const QString& v);
 
-    QString get_export_dir() const { return _export_dir; }
+    QString get_export_dir() const { QReadLocker locker(&_lock); return _export_dir; }
 
     bool trim_complete = false;
     bool export_csv    = false;
@@ -85,6 +88,7 @@ signals:
 
 private:
     static APLDataCache* _singleton;
+    mutable QReadWriteLock _lock{QReadWriteLock::Recursive};
 
     QMap<QString, MessageData> _store;     // 内存存储核心
     QMap<QString, MessageData> _instantiable_store;

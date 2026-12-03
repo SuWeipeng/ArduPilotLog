@@ -13,10 +13,12 @@ public:
     {
         Q_UNUSED(title);
         Q_UNUSED(action);
-        const QRect screenGeometry = QGuiApplication::primaryScreen()->geometry();
-        int screenWidth=screenGeometry.width();
-        int screenHeight=screenGeometry.height();
-        this->resize(screenWidth/2, screenHeight/3);
+        if (QScreen* screen = QGuiApplication::primaryScreen()) {
+            const QRect screenGeometry = screen->geometry();
+            this->resize(screenGeometry.width() / 2, screenGeometry.height() / 3);
+        } else {
+            this->resize(800, 480);
+        }
         setSource(QUrl::fromUserInput("qrc:/qml/DataAnalyze.qml"));
     }
 };

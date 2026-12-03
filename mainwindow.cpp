@@ -276,8 +276,12 @@ void MainWindow::closeEvent(QCloseEvent * event)
     if (!_forceQuit && _minimizeToTray && _trayIcon && _trayIcon->isVisible()) {
         for (int i = 0, end = ARRAY_SIZE(rgDockWidgetNames); i < end; i++) {
             const char* pDockWidgetName = rgDockWidgetNames[i];
-            if (_mapName2DockWidget[pDockWidgetName] && _mapName2DockWidget[pDockWidgetName]->isVisible()) {
-                _mapName2DockWidget[pDockWidgetName]->hide();
+            APLDockWidget* dockWidget = _mapName2DockWidget.value(pDockWidgetName, nullptr);
+            if (dockWidget && dockWidget->isVisible()) {
+                dockWidget->hide();
+                if (QAction* act = _mapName2Action.value(pDockWidgetName, nullptr)) {
+                    act->setChecked(false);
+                }
             }
         }
         hide();
@@ -299,10 +303,9 @@ void MainWindow::closeEvent(QCloseEvent * event)
     }
     for (int i = 0, end = ARRAY_SIZE(rgDockWidgetNames); i < end; i++) {
         const char* pDockWidgetName = rgDockWidgetNames[i];
-        if(_mapName2DockWidget[pDockWidgetName]){
-            if(_mapName2DockWidget[pDockWidgetName]->isVisible()){
-                _mapName2DockWidget[pDockWidgetName]->closeEvent(event);
-            }
+        APLDockWidget* dockWidget = _mapName2DockWidget.value(pDockWidgetName, nullptr);
+        if (dockWidget && dockWidget->isVisible()) {
+            dockWidget->closeEvent(event);
         }
     }
     QMainWindow::closeEvent(event);
@@ -512,40 +515,43 @@ void MainWindow::_showDockWidgetAction(bool show)
 void MainWindow::_showDockWidget(const QString& name, bool show)
 {
     // Create the inner widget if we need to
-    if (!_mapName2DockWidget.contains(name)) {
-        if(!_createInnerDockWidget(name)) {
+    APLDockWidget* dockWidget = _mapName2DockWidget.value(name, nullptr);
+    if (!dockWidget) {
+        if (!_createInnerDockWidget(name)) {
             qWarning() << "Trying to load non existent widget:" << name;
             return;
         }
-    }else{
-        if(name.compare(rgDockWidgetNames[0]) == 0){
+        dockWidget = _mapName2DockWidget.value(name, nullptr);
+    } else {
+        if (name.compare(rgDockWidgetNames[0]) == 0) {
             requestTableList();
         }
     }
-    Q_ASSERT(_mapName2DockWidget.contains(name));
-    APLDockWidget* dockWidget = _mapName2DockWidget[name];
-    Q_ASSERT(dockWidget);
+    if (!dockWidget) {
+        return;
+    }
     dockWidget->setVisible(show);
-    Q_ASSERT(_mapName2Action.contains(name));
-    _mapName2Action[name]->setChecked(show);
+    if (QAction* action = _mapName2Action.value(name, nullptr)) {
+        action->setChecked(show);
+    }
 }
 
 /// Creates the specified inner dock widget and adds to the QDockWidget
 bool MainWindow::_createInnerDockWidget(const QString& widgetName)
 {
-    APLDockWidget* widget = NULL;
-    QAction *action = _mapName2Action[widgetName];
-    if(action) {
-        switch(action->data().toInt()) {
+    APLDockWidget* widget = nullptr;
+    QAction *action = _mapName2Action.value(widgetName, nullptr);
+    if (action) {
+        switch (action->data().toInt()) {
             case DATA_ANALYZE:
                 widget = new DataAnalyze(widgetName, action, this);
                 break;
         }
-        if(widget) {
+        if (widget) {
             _mapName2DockWidget[widgetName] = widget;
         }
     }
-    return widget != NULL;
+    return widget != nullptr;
 }
 
 void MainWindow::setSplitActionVisible(bool visible)
@@ -805,21 +811,21 @@ void MainWindow::requestTableList()
  * Data Analyze 面板等需要真实表名到字段的映射时统一走这里 */
 QStringList MainWindow::getFieldList(const QString& table)
 {
-    if (_dialog->get_csv_mode()) {
-        int index = _groupName.indexOf(table);
-        if (index < 0) {
-            return QStringList();
-        }
-        QString csvFileName = _dialog->got_csvFileNames()[index];
-        return _dialog->got_csvFieldNames(csvFileName);
+    if (table.isEmpty()) {
+        return QStringList();
     }
 
-    QStringList fields;
-    int ItemCount = APLDataCache::get_singleton()->getItemCount(table);
-    for (int j = 0; j < ItemCount; j++) {
-        fields << APLDataCache::get_singleton()->getItemName(table, j);
+    if (_dialog->get_csv_mode()) {
+        const int index = _groupName.indexOf(table);
+        const QStringList csvFileNames = _dialog->got_csvFileNames();
+        if (index < 0 || index >= csvFileNames.size()) {
+            return QStringList();
+        }
+        return _dialog->got_csvFieldNames(csvFileNames.at(index));
     }
-    return fields;
+
+    APLDataCache* cache = APLDataCache::get_singleton();
+    return cache ? cache->getTableHeaders(table) : QStringList();
 }
 
 void MainWindow::_plotGraph(QTreeWidgetItem *item, int column)
@@ -990,6 +996,12 @@ void MainWindow::initTreeWidget(){
     _ui.treeWidget->setIndentation(10);
 
     connect(_ui.treeWidget, &QTreeWidget::itemChanged, this, &MainWindow::itemChangedSlot);
+}
+
+void MainWindow::clearLoadedTables()
+{
+    _ui.treeWidget->clear();
+    _groupName.clear();
 }
 
 bool MainWindow::isTopItem(QTreeWidgetItem *item)

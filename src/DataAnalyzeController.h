@@ -412,6 +412,7 @@ private:
     double              _offsetY[MAX_LINE_NUM];
     int                 _style[MAX_LINE_NUM];
     int                 _color[MAX_LINE_NUM];
+    bool                _updatingTables = false;
 
 public:
     QString                                tables[MAX_LINE_NUM];

@@ -42,6 +42,7 @@ public:
     void        closeEvent(QCloseEvent * event);
 
     void initTreeWidget();
+    void clearLoadedTables();
     bool isTopItem(QTreeWidgetItem* item);
     QStringList getFieldList(const QString& table);
     void setChildCheckState(QTreeWidgetItem *item, Qt::CheckState cs, int column);

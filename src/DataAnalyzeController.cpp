@@ -1,6 +1,7 @@
 #include "DataAnalyzeController.h"
 #include "mainwindow.h"
 #include "APLRead.h"
+#include <QScopedValueRollback>
 
 APL_LOGGING_CATEGORY(DATA_ANALYZE_LOG,        "DataAnalyzeLog")
 
@@ -55,16 +56,19 @@ void DataAnalyzeController::init()
         _color[i]   = 0;
     }
 
-    emit tableList1Changed();
-    emit tableList2Changed();
-    emit tableList3Changed();
-    emit tableList4Changed();
-    emit tableList5Changed();
-    emit tableList6Changed();
-    emit tableList7Changed();
-    emit tableList8Changed();
-    emit tableList9Changed();
-    emit tableList10Changed();
+    {
+        QScopedValueRollback<bool> guard(_updatingTables, true);
+        emit tableList1Changed();
+        emit tableList2Changed();
+        emit tableList3Changed();
+        emit tableList4Changed();
+        emit tableList5Changed();
+        emit tableList6Changed();
+        emit tableList7Changed();
+        emit tableList8Changed();
+        emit tableList9Changed();
+        emit tableList10Changed();
+    }
 
     for (int i = 0; i < MAX_LINE_NUM; ++i) {
         _emitFieldListChanged(i);
@@ -142,39 +146,36 @@ void DataAnalyzeController::_update_colorList()
 
 void DataAnalyzeController::_update_hide_tables(QString table, uint8_t idx)
 {
-    if (table.isEmpty()) return;
+    if (table.isEmpty() || _updatingTables) return;
 
-    _tableList1  = _tableList;
-    _tableList2  = _tableList;
-    _tableList3  = _tableList;
-    _tableList4  = _tableList;
-    _tableList5  = _tableList;
-    _tableList6  = _tableList;
-    _tableList7  = _tableList;
-    _tableList8  = _tableList;
-    _tableList9  = _tableList;
-    _tableList10 = _tableList;
+    QScopedValueRollback<bool> guard(_updatingTables, true);
 
-    auto swapToFront = [&table](QStringList& list) {
-        const int pos = list.indexOf(table);
-        if (pos > 0) {
-            list.swapItemsAt(0, pos);
+    QStringList reordered = _tableList;
+    const int pos = reordered.indexOf(table);
+    if (pos > 0) {
+        reordered.swapItemsAt(0, pos);
+    }
+
+    auto updateRow = [&reordered](QStringList& list, auto emitSignal) {
+        if (list != reordered) {
+            list = reordered;
+            emitSignal();
         }
     };
 
-    for (int i = 0; i < MAX_LINE_NUM; i++) {
-        if (!_visible[i] && i > idx) {
+    for (int i = static_cast<int>(idx) + 1; i < MAX_LINE_NUM; i++) {
+        if (!_visible[i]) {
             switch (i) {
-            case 0: swapToFront(_tableList1);  emit tableList1Changed();  break;
-            case 1: swapToFront(_tableList2);  emit tableList2Changed();  break;
-            case 2: swapToFront(_tableList3);  emit tableList3Changed();  break;
-            case 3: swapToFront(_tableList4);  emit tableList4Changed();  break;
-            case 4: swapToFront(_tableList5);  emit tableList5Changed();  break;
-            case 5: swapToFront(_tableList6);  emit tableList6Changed();  break;
-            case 6: swapToFront(_tableList7);  emit tableList7Changed();  break;
-            case 7: swapToFront(_tableList8);  emit tableList8Changed();  break;
-            case 8: swapToFront(_tableList9);  emit tableList9Changed();  break;
-            case 9: swapToFront(_tableList10); emit tableList10Changed(); break;
+            case 0: updateRow(_tableList1,  [this]() { emit tableList1Changed();  }); break;
+            case 1: updateRow(_tableList2,  [this]() { emit tableList2Changed();  }); break;
+            case 2: updateRow(_tableList3,  [this]() { emit tableList3Changed();  }); break;
+            case 3: updateRow(_tableList4,  [this]() { emit tableList4Changed();  }); break;
+            case 4: updateRow(_tableList5,  [this]() { emit tableList5Changed();  }); break;
+            case 5: updateRow(_tableList6,  [this]() { emit tableList6Changed();  }); break;
+            case 6: updateRow(_tableList7,  [this]() { emit tableList7Changed();  }); break;
+            case 7: updateRow(_tableList8,  [this]() { emit tableList8Changed();  }); break;
+            case 8: updateRow(_tableList9,  [this]() { emit tableList9Changed();  }); break;
+            case 9: updateRow(_tableList10, [this]() { emit tableList10Changed(); }); break;
             }
         }
     }
@@ -291,11 +292,22 @@ void DataAnalyzeController::_emitFieldListChanged(int idx)
 
 void DataAnalyzeController::_setFieldListRow(int idx, const QString& table)
 {
+    if (idx < 0 || idx >= MAX_LINE_NUM) return;
+
     tables[idx] = table;
+    if (table.isEmpty()) {
+        _fieldList[idx].clear();
+        _emitFieldListChanged(idx);
+        return;
+    }
+
     /* 树按“基名→实例号→字段”分组显示后，字段列表按真实表名统一获取 */
-    _fieldList[idx] = MainWindow::getMainWindow()->getFieldList(table);
+    MainWindow* mainWin = MainWindow::getMainWindow();
+    _fieldList[idx] = mainWin ? mainWin->getFieldList(table) : QStringList();
     _emitFieldListChanged(idx);
-    _update_hide_tables(table, static_cast<uint8_t>(idx));
+    if (!_updatingTables) {
+        _update_hide_tables(table, static_cast<uint8_t>(idx));
+    }
 }
 
 void DataAnalyzeController::_setFieldRow(int idx, const QString& field)

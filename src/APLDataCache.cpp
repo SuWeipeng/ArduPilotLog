@@ -18,6 +18,7 @@ APLDataCache::APLDataCache(QObject *parent) : QObject(parent)
 
 void APLDataCache::reset()
 {
+    QWriteLocker locker(&_lock);
     _store.clear();
     _instantiable_store.clear();
     _binary_store.clear();
@@ -33,11 +34,13 @@ void APLDataCache::reset()
 
 void APLDataCache::setTableSplit(bool enabled)
 {
+    QWriteLocker locker(&_lock);
     _table_split = enabled;
 }
 
 QString APLDataCache::splitBaseName(const QString& tableName) const
 {
+    QReadLocker locker(&_lock);
     /* 不做名字推测：只查拆分时记录的精确映射。
      * 原名恰好带数字的独立消息（如 "ES1"）不在映射里，不会被误当作 "ES" 的实例 */
     return _split_base_of.value(tableName);
@@ -45,41 +48,49 @@ QString APLDataCache::splitBaseName(const QString& tableName) const
 
 void APLDataCache::setSaveCSV(bool enabled)
 {
+    QWriteLocker locker(&_lock);
     _save_csv = enabled;
 }
 
 void APLDataCache::setTrimFrom(quint64 v)
 {
+    QWriteLocker locker(&_lock);
     _trim_from = v;
 }
 
 void APLDataCache::setTrimTo(quint64 v)
 {
+    QWriteLocker locker(&_lock);
     _trim_to = v;
 }
 
 void APLDataCache::setFilterMode(const qint8& v)
 {
+    QWriteLocker locker(&_lock);
     _filter_mode = v;
 }
 
 void APLDataCache::setFilterInclude(const QStringList& v)
 {
+    QWriteLocker locker(&_lock);
     _filter_include = v;
 }
 
 void APLDataCache::setFilterExclude(const QStringList& v)
 {
+    QWriteLocker locker(&_lock);
     _filter_exclude = v;
 }
 
 void APLDataCache::setFilterFile(const QString& v)
 {
+    QWriteLocker locker(&_lock);
     _filter_file = v;
 }
 
 void APLDataCache::addFormat(const quint8 &type, const QString &name, const QString &format, const QString &labels, const qint16 &i)
 {
+    QWriteLocker locker(&_lock);
     // --- Start of Instance Splitting Logic ---
     // 仅当 _table_split 为 true 时，才执行实例拆分逻辑
     if (_table_split && i == -1) {
@@ -155,6 +166,7 @@ void APLDataCache::addFormat(const quint8 &type, const QString &name, const QStr
 // This is the new function that accepts binary data and performs instance splitting.
 void APLDataCache::addData(const QString &name, const QString &new_name, const uchar *payload, const qint16 &i, const int &payload_len)
 {
+    QWriteLocker locker(&_lock);
     if (!_store.contains(name) && !_instantiable_store.contains(name)) {
         return; // Cannot add data without a format definition
     }
@@ -212,18 +224,20 @@ void APLDataCache::addData(const QString &name, const QString &new_name, const u
 
 QVector<double> APLDataCache::getColumn(const QString &messageName, const QString &columnName)
 {
-    if (!_store.contains(messageName)) {
+    QReadLocker locker(&_lock);
+    auto it = _store.constFind(messageName);
+    if (it == _store.constEnd()) {
         return QVector<double>();
     }
 
-    const MessageData &messageData = _store[messageName];
+    const MessageData &messageData = it.value();
     int columnIndex = messageData.headers.indexOf(columnName);
 
-    if (columnIndex == -1) {
+    if (columnIndex < 0 || columnIndex >= messageData.columns.size()) {
         return QVector<double>();
     }
 
-    return messageData.columns[columnIndex];
+    return messageData.columns.at(columnIndex);
 }
 
 // 数组字段('a')按 32 样本展开成 <label>0..<label>31, 与 db 建表(_createTableField)、
@@ -249,51 +263,65 @@ static QStringList expandLabelsForArray(const QString &format, const QStringList
 
 void APLDataCache::exportToFile(const QString &outputDir)
 {
-    if (!_save_csv && !export_csv) return;
-    export_csv = false;
-
     QString export_dir(outputDir);
+    QMap<QString, MessageData> storeSnapshot;
+    QMap<QString, QList<QByteArray>> binarySnapshot;
+    QStringList maintableNamesSnapshot;
+    QStringList maintableFormatsSnapshot;
+    QJsonObject metadataSnapshot;
 
-    if (_filter_file.length() > 0) {
-        export_dir.append("_");
-        export_dir.append(QFileInfo(_filter_file).completeBaseName());
-        export_dir.append("-");
-        export_dir.append(QString("%1").arg(_filter_mode));
+    {
+        QWriteLocker locker(&_lock);
+        if (!_save_csv && !export_csv) return;
+        export_csv = false;
+
+        if (_filter_file.length() > 0) {
+            export_dir.append("_");
+            export_dir.append(QFileInfo(_filter_file).completeBaseName());
+            export_dir.append("-");
+            export_dir.append(QString("%1").arg(_filter_mode));
+        }
+
+        if (_trim_from < _trim_to) {
+            export_dir.append("_trim");
+        }
+
+        _export_dir = export_dir;
+        storeSnapshot = _store;
+        binarySnapshot = _binary_store;
+        maintableNamesSnapshot = _maintable_names;
+        maintableFormatsSnapshot = _maintable_formats;
+        metadataSnapshot = _metadata;
     }
-
-    if (_trim_from < _trim_to) {
-        export_dir.append("_trim");
-    }
-
-    _export_dir = export_dir;
 
     QDir dir;
     if (!dir.exists(export_dir)) {
         dir.mkpath(export_dir);
     }
 
-    // Export data to CSV files
-    for (auto it = _binary_store.constBegin(); it != _binary_store.constEnd(); ++it) {
+    // Export data to CSV files using immutable COW snapshot (no lock held during disk I/O)
+    for (auto it = binarySnapshot.constBegin(); it != binarySnapshot.constEnd(); ++it) {
         const QString &tableName = it.key();
         const QList<QByteArray> &rows = it.value();
 
-        if (!_store.contains(tableName)) continue;
+        auto storeIt = storeSnapshot.constFind(tableName);
+        if (storeIt == storeSnapshot.constEnd()) continue;
 
         QFile file(QDir(export_dir).filePath(tableName + ".csv"));
         if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) continue;
 
         QTextStream stream(&file);
-        QStringList outHeaders = expandLabelsForArray(_store[tableName].format,
-                                                      _store[tableName].headers);
+        QStringList outHeaders = expandLabelsForArray(storeIt->format,
+                                                      storeIt->headers);
         QStringList sanitizedHeaders;
         for (const QString& header : outHeaders) {
             sanitizedHeaders << _sanitizeCSVFieldName(header);
         }
         stream << sanitizedHeaders.join(',') << "\n";
 
-        int idx = _maintable_names.indexOf(tableName);
-        if (idx == -1) continue;
-        QString format = _maintable_formats[idx];
+        int idx = maintableNamesSnapshot.indexOf(tableName);
+        if (idx == -1 || idx >= maintableFormatsSnapshot.size()) continue;
+        QString format = maintableFormatsSnapshot.at(idx);
 
         for (const QByteArray &row : rows) {
             QStringList rowValues;
@@ -338,7 +366,7 @@ void APLDataCache::exportToFile(const QString &outputDir)
     // Export metadata to json file
     QFile jsonFile(QDir(export_dir).filePath("metadata.json"));
     if (jsonFile.open(QIODevice::WriteOnly)) {
-        jsonFile.write(QJsonDocument(_metadata).toJson());
+        jsonFile.write(QJsonDocument(metadataSnapshot).toJson());
         jsonFile.close();
     }
 
@@ -361,42 +389,67 @@ QString APLDataCache::_sanitizeCSVFieldName(const QString& fieldName) const
 
 int APLDataCache::getTableNum()
 {
+    QReadLocker locker(&_lock);
     return _store.size();
 }
 
 int APLDataCache::getGroupCount()
 {
+    QReadLocker locker(&_lock);
     return _store.size();
 }
 
 QString APLDataCache::getGroupName(int i)
 {
-    return _store.keys()[i];
+    QReadLocker locker(&_lock);
+    const QList<QString> keys = _store.keys();
+    if (i < 0 || i >= keys.size()) {
+        return QString();
+    }
+    return keys.at(i);
 }
 
 QString APLDataCache::getTableName(int i)
 {
-    return _store.keys()[i];
+    QReadLocker locker(&_lock);
+    const QList<QString> keys = _store.keys();
+    if (i < 0 || i >= keys.size()) {
+        return QString();
+    }
+    return keys.at(i);
 }
 
 QString APLDataCache::getItemName(QString table, int i)
 {
-    return _store[table].headers[i];
+    QReadLocker locker(&_lock);
+    auto it = _store.constFind(table);
+    if (it == _store.constEnd() || i < 0 || i >= it->headers.size()) {
+        return QString();
+    }
+    return it->headers.at(i);
 }
 
 int APLDataCache::getItemCount(QString table)
 {
-    return _store[table].headers.size();
+    QReadLocker locker(&_lock);
+    auto it = _store.constFind(table);
+    if (it == _store.constEnd()) {
+        return 0;
+    }
+    return it->headers.size();
 }
 
 bool APLDataCache::getData(QString table, QString field, int len, QVector<double>& data, double offset, double scale)
 {
-    if (!_binary_store.contains(table) || !_store.contains(table)) {
+    QReadLocker locker(&_lock);
+    auto binIt = _binary_store.constFind(table);
+    auto storeIt = _store.constFind(table);
+    if (binIt == _binary_store.constEnd() || storeIt == _store.constEnd()) {
         return false;
     }
 
-    const MessageData &messageData = _store[table];
-    const QList<QByteArray> &binary_rows = _binary_store[table];
+    const MessageData &messageData = storeIt.value();
+    const QList<QByteArray> &binary_rows = binIt.value();
 
     int field_idx = messageData.headers.indexOf(field);
     if (field_idx == -1) {
@@ -404,40 +457,49 @@ bool APLDataCache::getData(QString table, QString field, int len, QVector<double
     }
 
     int idx = _maintable_names.indexOf(table);
-    if (idx == -1) {
+    if (idx == -1 || idx >= _maintable_formats.size()) {
         return false;
     }
-    QString format = _maintable_formats[idx];
+    QString format = _maintable_formats.at(idx);
 
     // Calculate the byte offset of the desired field within a binary row
     int field_offset = 0;
+    int field_size = 0;
     bool found_field = false;
     for (int i = 0; i < format.length(); ++i) {
+        int cur_size = 0;
+        switch(format[i].toLatin1()) {
+            case 'a': cur_size = 64; break;
+            case 'b': case 'B': case 'M': cur_size = 1; break;
+            case 'h': case 'H': case 'c': case 'C': cur_size = 2; break;
+            case 'i': case 'I': case 'f': case 'e': case 'E': case 'L': cur_size = 4; break;
+            case 'd': case 'q': case 'Q': cur_size = 8; break;
+            case 'n': cur_size = 4; break;
+            case 'N': cur_size = 16; break;
+            case 'Z': cur_size = 64; break;
+            default: return false; // Unknown format char
+        }
         if (i == field_idx) {
+            field_size = cur_size;
             found_field = true;
             break;
         }
-        switch(format[i].toLatin1()) {
-            case 'a': field_offset += 64; break;
-            case 'b': case 'B': case 'M': field_offset += 1; break;
-            case 'h': case 'H': case 'c': case 'C': field_offset += 2; break;
-            case 'i': case 'I': case 'f': case 'e': case 'E': case 'L': field_offset += 4; break;
-            case 'd': case 'q': case 'Q': field_offset += 8; break;
-            case 'n': field_offset += 4; break;
-            case 'N': field_offset += 16; break;
-            case 'Z': field_offset += 64; break;
-            default: return false; // Unknown format char
-        }
+        field_offset += cur_size;
     }
 
     if (!found_field) {
         return false;
     }
 
-    data.resize(len);
+    const int safeLen = qBound(0, len, binary_rows.size());
+    data.resize(safeLen);
 
     // Now, iterate through the binary rows and parse just the required field
-    for (int i = 0; i < len; ++i) {
+    for (int i = 0; i < safeLen; ++i) {
+        if (field_offset + field_size > binary_rows[i].size()) {
+            data[i] = 0.0;
+            continue;
+        }
         const uchar* row_ptr = reinterpret_cast<const uchar*>(binary_rows[i].constData()) + field_offset;
         double val = 0.0;
 
@@ -470,45 +532,56 @@ bool APLDataCache::getData(QString table, QString field, int len, QVector<double
 int APLDataCache::getLen(QString table, QString field)
 {
     Q_UNUSED(field);
-    return _binary_store.value(table).size();
+    QReadLocker locker(&_lock);
+    auto it = _binary_store.constFind(table);
+    return (it == _binary_store.constEnd()) ? 0 : it->size();
 }
 
 QString APLDataCache::getTableFormat(const QString& table) const
 {
-    if (!_store.contains(table)) {
+    QReadLocker locker(&_lock);
+    auto it = _store.constFind(table);
+    if (it == _store.constEnd()) {
         return QString();
     }
-    return _store.value(table).format;
+    return it->format;
 }
 
 QStringList APLDataCache::getTableHeaders(const QString& table) const
 {
-    if (!_store.contains(table)) {
+    QReadLocker locker(&_lock);
+    auto it = _store.constFind(table);
+    if (it == _store.constEnd()) {
         return QStringList();
     }
-    return _store.value(table).headers;
+    return it->headers;
 }
 
 int APLDataCache::getRowCount(const QString& table) const
 {
-    return _binary_store.value(table).size();
+    QReadLocker locker(&_lock);
+    auto it = _binary_store.constFind(table);
+    return (it == _binary_store.constEnd()) ? 0 : it->size();
 }
 
 QList<QVector<QVariant>> APLDataCache::getParsedRows(const QString& table, int offset, int limit) const
 {
+    QReadLocker locker(&_lock);
     QList<QVector<QVariant>> out;
-    if (!_store.contains(table) || !_binary_store.contains(table)) {
+    auto storeIt = _store.constFind(table);
+    auto binIt = _binary_store.constFind(table);
+    if (storeIt == _store.constEnd() || binIt == _binary_store.constEnd()) {
         return out;
     }
 
-    const QList<QByteArray>& rows = _binary_store[table];
+    const QList<QByteArray>& rows = binIt.value();
     if (offset < 0) offset = 0;
     if (offset >= rows.size()) {
         return out;
     }
 
     const int endIdx = (limit < 0) ? rows.size() : qMin(rows.size(), offset + limit);
-    const QByteArray formatArray = _store[table].format.toLatin1();
+    const QByteArray formatArray = storeIt->format.toLatin1();
     out.reserve(endIdx - offset);
     for (int i = offset; i < endIdx; ++i) {
         out.append(parseBinaryData(rows[i], formatArray));
@@ -518,19 +591,21 @@ QList<QVector<QVariant>> APLDataCache::getParsedRows(const QString& table, int o
 
 void APLDataCache::getFormat(quint8 &id, QString &name, QString &format)
 {
+    QReadLocker locker(&_lock);
     int idx = _maintable_ids.indexOf(QString("%1").arg(id));
-    name = _maintable_names[idx];
-    format = _maintable_formats[idx];
+    if (idx < 0 || idx >= _maintable_names.size() || idx >= _maintable_formats.size()) {
+        name.clear();
+        format.clear();
+        return;
+    }
+    name = _maintable_names.at(idx);
+    format = _maintable_formats.at(idx);
 }
 
 bool APLDataCache::checkMainTable(quint8 id)
 {
-    bool ret = false;
-    if(_maintable_ids.contains(QString("%1").arg(id))){
-        ret = true;
-    }
-
-    return ret;
+    QReadLocker locker(&_lock);
+    return _maintable_ids.contains(QString("%1").arg(id));
 }
 
 QVector<QVariant> APLDataCache::parseBinaryData(const QByteArray& data, const QByteArray& format) const
